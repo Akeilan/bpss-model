@@ -77,7 +77,7 @@ QMainWindow { background: @ribbon_bg; }
 QToolTip { background: #ffffff; color: #262626; border: 1px solid #b8b8b8; padding: 4px 6px; }
 
 /* title bar */
-#bpssTitleBar { background: @accent; }
+#bpssTitleBar { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @accent, stop:0.45 @accent, stop:1 @accent_end); }
 #bpssTitleBar QLabel#bpssTitle { color: #ffffff; font-size: 9pt; }
 #bpssTitleBar QToolButton { background: transparent; border: none; color: #ffffff; padding: 0 4px;
   min-height: 30px; min-width: 30px; }
@@ -206,6 +206,7 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
     s.replace("@accent_text", isDark() ? "#c4a6f0" : hex(accentDark()));
     s.replace("@accent_line", isDark() ? "#9b74d6" : hex(accent()));
     s.replace("@accent_dark", hex(accentDark()));
+    s.replace("@accent_end", hex(accentEnd()));
     s.replace("@accent", hex(accent()));
     s.replace("@checked_bg", hex(checkedBg()));
     s.replace("@checked_border", hex(checkedBorder()));
