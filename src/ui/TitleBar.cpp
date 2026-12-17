@@ -80,6 +80,7 @@ TitleBar::TitleBar(QWidget* window) : QWidget(window), win_(window) {
     max_->setIcon(glyph(1));
     close_->setIcon(glyph(3));
     for (auto* b : {min_, max_, close_}) {
+        b->setProperty("winButton", true);   // Theme.cpp backs these over the sunny end
         b->setIconSize(QSize(10, 10));
         b->setFixedSize(46, 40);
         b->setFocusPolicy(Qt::NoFocus);
