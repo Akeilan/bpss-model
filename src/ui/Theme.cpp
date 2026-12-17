@@ -83,6 +83,8 @@ QToolTip { background: #ffffff; color: #262626; border: 1px solid #b8b8b8; paddi
   min-height: 30px; min-width: 30px; }
 #bpssTitleBar QToolButton:hover { background: rgba(255,255,255,0.15); }
 #bpssTitleBar QToolButton:pressed { background: rgba(255,255,255,0.25); }
+#bpssTitleBar QToolButton[winButton="true"] { background: @winbtn_bg; border-radius: 6px; margin: 5px 1px; }
+#bpssTitleBar QToolButton[winButton="true"]:hover { background: @winbtn_hover; }
 #bpssTitleBar QToolButton#closeButton:hover { background: #e81123; }
 #bpssTitleBar QToolButton:disabled { color: rgba(255,255,255,0.45); }
 #bpssTitleBar QToolButton::menu-indicator { image: none; width: 0; }
@@ -91,17 +93,17 @@ QLineEdit#bpssSearch { background: rgba(255,255,255,0.18); color: #ffffff; borde
 QLineEdit#bpssSearch:focus { background: #ffffff; color: #222222; }
 
 /* ribbon tabs */
-#bpssTabs { background: @ribbon_bg; }
+#bpssTabs { background: @wash_bg; }
 #bpssTabs QToolButton { background: transparent; border: none; border-bottom: 3px solid transparent;
   color: @ribbon_fg; padding: 6px 10px 4px 10px; font-size: 9.5pt; }
 #bpssTabs QToolButton:hover { background: @hover_bg; }
-#bpssTabs QToolButton[active="true"] { border-bottom: 3px solid @accent_line; color: @accent_text; font-weight: bold; }
+#bpssTabs QToolButton[active="true"] { border-bottom: 3px solid @tab_line; color: @accent_text; font-weight: bold; }
 #bpssTabs QToolButton[contextual="true"] { color: #8a4a00; }
 #bpssTabs QToolButton#ribbonOptions { border: none; padding: 2px 6px; }
 
 /* ribbon body */
-#bpssRibbonBody { background: @ribbon_bg; border-bottom: 1px solid @ribbon_line; }
-QWidget[ribbonPage="true"] { background: @ribbon_bg; }
+#bpssRibbonBody { background: @wash_bg; border-bottom: @wash_rule; }
+QWidget[ribbonPage="true"] { background: transparent; }
 QLabel[caption="true"] { color: @caption_fg; font-size: 7.5pt; }
 QFrame[ribbonSep="true"] { background: @ribbon_line; min-width: 1px; max-width: 1px; margin: 6px 2px 6px 2px; }
 QToolButton[ribbonBtn="true"] { background: transparent; border: 1px solid transparent; border-radius: 3px;
@@ -211,6 +213,18 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
     s.replace("@checked_bg", hex(checkedBg()));
     s.replace("@checked_border", hex(checkedBorder()));
     s.replace("@tint", hex(tintBg()));
+    // Solarpunk Dream's sun-washed ribbon in light mode: gold at the left, pale cream, then a pale
+    // wash of the app colour; tabs and body are both full width, so the two gradients line up
+    const QColor washEnd = QColor((accent().red() * 16 + 255 * 84) / 100, (accent().green() * 16 + 255 * 84) / 100,
+                                  (accent().blue() * 16 + 255 * 84) / 100);
+    s.replace("@wash_bg", isDark() ? hex(ribbonBg())
+              : QString("qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #f6e3a8, stop:0.55 #eef0cf, stop:1 %1)").arg(hex(washEnd)));
+    s.replace("@wash_rule", isDark() ? "1px solid " + hex(ribbonLine()) : QString("2px solid #c98f22"));
+    s.replace("@winbtn_bg", isDark() ? QString("transparent")
+              : QString("rgba(%1,%2,%3,0.45)").arg(accent().red()).arg(accent().green()).arg(accent().blue()));
+    s.replace("@winbtn_hover", isDark() ? QString("rgba(255,255,255,0.15)")
+              : QString("rgba(%1,%2,%3,0.75)").arg(accent().red()).arg(accent().green()).arg(accent().blue()));
+    s.replace("@tab_line", isDark() ? QString("#9b74d6") : QString("#e0a230"));
     s.replace("@ribbon_bg", hex(ribbonBg()));
     s.replace("@ribbon_fg", hex(ribbonFg()));
     s.replace("@ribbon_line", hex(ribbonLine()));
