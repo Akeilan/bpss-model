@@ -1,6 +1,8 @@
 // 3D Modeler — more import formats (G2-04): 3D Studio (.3ds), Google Earth (.kmz) and IFC (.ifc).
 // All read here, from the formats' published structure; no outside libraries besides zlib for the
 // zip inside a .kmz.
+#include <charconv>
+#include <system_error>
 #include "core/FileFormats.h"
 #include "core/Solids.h"
 #include "core/Geometry.h"
@@ -428,11 +430,16 @@ private:
         }
         if (c == '(') return list();
         if (c == '-' || c == '+' || (c >= '0' && c <= '9')) {
-            char* e = nullptr;
+            // IFC writes numbers with a point whatever the computer's language: strtod read
+            // "3000." as 3000 and stopped at the point under a comma locale (nl_NL, de_DE...), so
+            // no IFC file could be read there. from_chars never looks at the locale.
+            const char* b = s + i + (c == '+' ? 1 : 0);
+            double d = 0.0;
+            auto r = std::from_chars(b, s + n, d);
             v.k = SV::Num;
-            v.num = strtod(s + i, &e);
-            if (e == s + i) { ++i; v.k = SV::Null; return v; }   // a lone sign: skip it, or the list loop never ends
-            i = e - s;
+            if (r.ec != std::errc() || r.ptr == b) { ++i; v.k = SV::Null; return v; }   // a lone sign: skip it, or the list loop never ends
+            v.num = d;
+            i = r.ptr - s;
             return v;
         }
         if (c == '"') {  // binary: skip
