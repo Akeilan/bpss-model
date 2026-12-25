@@ -760,8 +760,37 @@ static void testSharedAndStrided(const QString& dir) {
     std::printf("shared nodes and strided sources: ok\n");
 }
 
+// SR-63: OBJ and COLLADA keep every digit of a coordinate (they wrote 6 significant digits)
+static void testExportPrecision(const QString& dir) {
+    Model m;
+    const double X = 1234.56789012345, Y = 987.654321098765;
+    geom::addPolyline(m.root, {Vec3(0, 0, 0), Vec3(X, 0, 0), Vec3(X, Y, 0)}, true);
+    CHECK(faces(m.root) == 1);
+    ExportOptions eo;
+    QString err;
+    auto numbers = [](const QString& text) {
+        std::vector<double> v;
+        for (auto& t : text.split(QRegularExpression("[\\s<>\"]+"), Qt::SkipEmptyParts)) {
+            bool ok = false;
+            double d = t.toDouble(&ok);
+            if (ok) v.push_back(d);
+        }
+        return v;
+    };
+    for (QString ext : {"obj", "dae"}) {
+        CHECK(exportFile(m, dir + "/prec." + ext, eo, &err));
+        QFile f(dir + "/prec." + ext);
+        f.open(QIODevice::ReadOnly);
+        auto v = numbers(QString::fromUtf8(f.readAll()));
+        bool hasX = std::find(v.begin(), v.end(), X) != v.end(), hasY = std::find(v.begin(), v.end(), Y) != v.end();
+        if (!hasX || !hasY) std::printf("  %s: coordinates written short\n", qPrintable(ext));
+        CHECK(hasX && hasY);
+    }
+}
+
 static void testImports() {
     QTemporaryDir d;
+    testExportPrecision(d.path());
     testSharedAndStrided(d.path());
     test3DS(d.path());
     testKMZ(d.path());

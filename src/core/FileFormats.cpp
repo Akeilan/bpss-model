@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QTextStream>
+#include <limits>
 #include <QRegularExpression>
 #include <QUrl>
 #include <array>
@@ -29,6 +30,14 @@ static Vec3 inP(const Vec3& p, const ImportOptions& o) {
     Vec3 q = o.swapYZ ? Vec3(p.x, -p.z, p.y) : p;
     return q * o.scale;
 }
+// Text exports write numbers with 17 significant digits, enough for every double to read back
+// exactly (QTextStream's default is 6, which moves points by up to 0.05 mm a metre from the
+// origin). QTextStream doesn't take QLocale::FloatingPointShortest.
+static void roundTripNumbers(QTextStream& ts) {
+    ts.setRealNumberNotation(QTextStream::SmartNotation);
+    ts.setRealNumberPrecision(std::numeric_limits<double>::max_digits10);
+}
+
 static Vec3 outP(const Vec3& p, const ExportOptions& o) {
     Vec3 q = p / o.scale;
     return o.swapYZ ? Vec3(q.x, q.z, -q.y) : q;
@@ -401,6 +410,7 @@ static bool exportOBJ(const Model& m, const QString& path, const ExportOptions& 
     if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) { if (err) *err = "Cannot write file."; return false; }
     QString mtlName = QFileInfo(path).completeBaseName() + ".mtl";
     QTextStream ts(&f);
+    roundTripNumbers(ts);
     ts << "# Exported by 3D Modeler\nmtllib " << mtlName << "\n";
     std::map<int, std::vector<const WorldTri*>> byMat;
     for (auto& t : tris) byMat[t.material].push_back(&t);
@@ -1400,6 +1410,7 @@ bool exportDAE(const Model& m, const QString& path, const ExportOptions& opt, QS
     QDir dir = QFileInfo(path).dir();
     QString base = QFileInfo(path).completeBaseName();
     QTextStream ts(&f);
+    roundTripNumbers(ts);
     ts << "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
           "<COLLADA xmlns=\"http://www.collada.org/2005/11/COLLADASchema\" version=\"1.4.1\">\n"
           "<asset><contributor><authoring_tool>3D Modeler</authoring_tool></contributor>"
