@@ -8,18 +8,18 @@
 
 namespace gable {
 
-static const QColor kInk(40, 44, 52);
-static const QColor kAccent(32, 112, 214);
+static const QColor kInk(15, 118, 110);      // Option A deep solarpunk teal
+static const QColor kAccent(180, 83, 9);     // Option A warm solar gold
 static const QColor kRed(214, 52, 48);
 static const QColor kGreen(46, 150, 64);
-static const QColor kBlue(40, 80, 220);
-static const QColor kFill(150, 180, 230, 140);
+static const QColor kBlue(91, 77, 181);      // Option A violet
+static const QColor kFill(91, 77, 181, 72);
 
 static void drawIcon(QPainter& p, const QString& n) {
-    // 32 x 32 design grid
-    QPen ink(kInk, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    QPen thin(kInk, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    QPen acc(kAccent, 2.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    // 32 x 32 design grid — Option A crisp square/mitered wireframe strokes
+    QPen ink(kInk, 2.2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
+    QPen thin(kInk, 1.4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
+    QPen acc(kAccent, 2.4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
     p.setPen(ink);
     p.setBrush(Qt::NoBrush);
     auto box3d = [&](QRectF r, double d, bool fill) {
