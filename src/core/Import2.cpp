@@ -230,16 +230,38 @@ bool read3DS(Model& m, Entities& E, const QByteArray& data, const ImportOptions&
     return true;
 }
 
-// ============================================================== zip (for .kmz)
+// ============================================================== zip (for .kmz and .3mf)
 
-bool unzipTo(const QByteArray& z, const QString& dir, QString* err) {
+}  // namespace
+
+// An entry name is only taken when it stays inside the folder: no absolute names ("/etc/x",
+// "C:/x", "C:x", "\\server\x"), no backslashes, no ".." parts, nothing that cleans to a place
+// outside dir (SR-09).
+static bool safeZipPath(const QString& root, const QString& name, QString* out) {
+    if (name.isEmpty() || name.contains(QChar(0)) || name.contains('\\') || name.startsWith('/')) return false;
+    if (name.size() >= 2 && name[1] == ':') return false;            // a drive letter
+    for (const QString& part : name.split('/'))
+        if (part == "..") return false;
+    QString path = QDir::cleanPath(root + "/" + name);
+    if (!path.startsWith(root + "/") || path.size() <= root.size() + 1) return false;
+    if (out) *out = path;
+    return true;
+}
+
+// Unpacks the zip z into dir, which should be a new, empty folder. The whole archive is checked
+// before anything is written: an entry whose name would land outside dir, a symbolic link, or
+// more than maxTotal bytes unpacked in all fails the import with nothing written (SR-09).
+bool unzipTo(const QByteArray& z, const QString& dir, QString* err, qint64 maxTotal) {
     const uchar* b = reinterpret_cast<const uchar*>(z.constData());
     qint64 n = z.size();
+    QString root = QDir::cleanPath(QDir(dir).absolutePath());
+    QString canonRoot = QFileInfo(root).canonicalFilePath();
+    if (canonRoot.isEmpty()) { if (err) *err = "The folder to unpack into is missing."; return false; }
     // the end of central directory record
     qint64 eocd = -1;
     for (qint64 i = n - 22; i >= std::max<qint64>(0, n - 66000); --i)
         if (qFromLittleEndian<quint32>(b + i) == 0x06054b50) { eocd = i; break; }
-    if (eocd < 0) { if (err) *err = "The .kmz file is damaged (no zip directory)."; return false; }
+    if (eocd < 0) { if (err) *err = "The file is damaged (no zip directory)."; return false; }
     qint64 count = qFromLittleEndian<quint16>(b + eocd + 10);
     qint64 cd = qFromLittleEndian<quint32>(b + eocd + 16);
     // ZIP64 (what the 3MF library behind most 3D-printing programs writes): the real count and
@@ -252,11 +274,16 @@ bool unzipTo(const QByteArray& z, const QString& dir, QString* err) {
         }
     }
     if (count > 100000 || cd < 0) { if (err) *err = "The zip directory is damaged."; return false; }
+    struct Entry { QString path; int method; quint64 csize, usize; qint64 data; };
+    std::vector<Entry> entries;
+    quint64 total = 0;
     for (qint64 k = 0; k < count && cd + 46 <= n; ++k) {
         if (qFromLittleEndian<quint32>(b + cd) != 0x02014b50) break;
+        int madeBy = b[cd + 5];
         int method = qFromLittleEndian<quint16>(b + cd + 10);
         quint64 csize = qFromLittleEndian<quint32>(b + cd + 20), usize = qFromLittleEndian<quint32>(b + cd + 24);
         int nl = qFromLittleEndian<quint16>(b + cd + 28), xl = qFromLittleEndian<quint16>(b + cd + 30), cl = qFromLittleEndian<quint16>(b + cd + 32);
+        quint32 attr = qFromLittleEndian<quint32>(b + cd + 38);
         qint64 lh = qFromLittleEndian<quint32>(b + cd + 42);
         if (cd + 46 + nl + xl > n) break;
         QString name = QString::fromUtf8(reinterpret_cast<const char*>(b + cd + 46), nl);
@@ -272,31 +299,63 @@ bool unzipTo(const QByteArray& z, const QString& dir, QString* err) {
             x += 4 + sz;
         }
         cd += 46 + nl + xl + cl;
-        if (name.endsWith('/') || name.contains("..") || lh < 0 || lh + 30 > n) continue;
+        QString path;
+        if (!safeZipPath(root, name.endsWith('/') ? name.chopped(1) : name, &path)) {
+            if (err) *err = QString("The archive has an entry that would be written outside its folder (%1).").arg(name);
+            return false;
+        }
+        // Unix-made zips keep the file mode in the top half of the external attributes
+        if (madeBy == 3 && ((attr >> 16) & 0170000) == 0120000) {
+            if (err) *err = QString("The archive has a symbolic link in it (%1).").arg(name);
+            return false;
+        }
+        if (name.endsWith('/') || lh < 0 || lh + 30 > n) continue;
         int lnl = qFromLittleEndian<quint16>(b + lh + 26), lxl = qFromLittleEndian<quint16>(b + lh + 28);
         qint64 data = lh + 30 + lnl + lxl;
         if (csize > (quint64)n || data + (qint64)csize > n || usize > (1u << 30)) continue;
+        if (method != 0 && method != 8) continue;
+        total += method == 0 ? csize : usize;
+        if (total > (quint64)maxTotal) {
+            if (err) *err = QString("The archive unpacks to more than %1 MB.").arg(maxTotal >> 20);
+            return false;
+        }
+        entries.push_back({path, method, csize, usize, data});
+    }
+    qint64 written = 0;
+    for (const Entry& e : entries) {
         QByteArray out;
-        if (method == 0) out = QByteArray(reinterpret_cast<const char*>(b + data), csize);
-        else if (method == 8) {
-            out.resize(usize);
+        if (e.method == 0) out = QByteArray(reinterpret_cast<const char*>(b + e.data), e.csize);
+        else {
+            out.resize(e.usize);
             z_stream s{};
             if (inflateInit2(&s, -MAX_WBITS) != Z_OK) continue;
-            s.next_in = const_cast<Bytef*>(b + data);
-            s.avail_in = csize;
+            s.next_in = const_cast<Bytef*>(b + e.data);
+            s.avail_in = e.csize;
             s.next_out = reinterpret_cast<Bytef*>(out.data());
-            s.avail_out = usize;
+            s.avail_out = e.usize;
             int r = inflate(&s, Z_FINISH);
             inflateEnd(&s);
             if (r != Z_STREAM_END) continue;
-        } else continue;
-        QString path = QDir(dir).filePath(name);
-        QDir().mkpath(QFileInfo(path).absolutePath());
-        QFile f(path);
+            out.resize(s.total_out);
+        }
+        written += out.size();
+        if (written > maxTotal) { if (err) *err = "The archive unpacks to too much data."; return false; }
+        QString folder = QFileInfo(e.path).absolutePath();
+        QDir().mkpath(folder);
+        // the folder it lands in must still be inside dir once links are followed
+        QString canon = QFileInfo(folder).canonicalFilePath();
+        if (canon.isEmpty() || (canon != canonRoot && !canon.startsWith(canonRoot + "/"))) {
+            if (err) *err = "The archive has an entry that would be written outside its folder.";
+            return false;
+        }
+        if (QFileInfo(e.path).isSymLink()) { if (err) *err = "The archive would write through a link."; return false; }
+        QFile f(e.path);
         if (f.open(QIODevice::WriteOnly)) f.write(out);
     }
     return true;
 }
+
+namespace {
 
 // ============================================================== IFC (STEP physical file)
 
@@ -1463,7 +1522,7 @@ bool import3MF(Model& m, Entities& E, const QString& path, const ImportOptions& 
     if (!z.startsWith("PK")) { if (err) *err = "This isn't a 3MF file."; return false; }
     QTemporaryDir tmp;
     QString e2;
-    if (!tmp.isValid() || !unzipTo(z, tmp.path(), &e2)) { if (err) *err = "The 3MF file is damaged."; return false; }
+    if (!tmp.isValid() || !unzipTo(z, tmp.path(), &e2)) { if (err) *err = "The 3MF file is damaged: " + e2; return false; }
     QDir d(tmp.path());
     // the start part from the package relationships
     QString start = "3D/3dmodel.model";

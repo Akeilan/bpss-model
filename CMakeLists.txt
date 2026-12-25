@@ -56,6 +56,8 @@ endif()
 
 add_executable(gable_tests tests/geom_tests.cpp)
 target_link_libraries(gable_tests PRIVATE gablecore)
+enable_testing()
+add_test(NAME gable_tests COMMAND gable_tests)
 
 if(TARGET gable)
 install(TARGETS gable RUNTIME DESTINATION bin)

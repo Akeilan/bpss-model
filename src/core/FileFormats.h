@@ -42,6 +42,12 @@ struct WorldEdge { Vec3 a, b; int tag = 0; bool soft = false; std::vector<Vec3> 
 void collectWorld(const Model& m, std::vector<WorldTri>& tris, std::vector<WorldEdge>* edges, bool visibleOnly,
                   const std::vector<EntRef>* sel = nullptr, bool withSoft = false);
 
+// Unpacks a zip (.kmz, .3mf) into dir, a new empty folder. Refuses the whole archive, writing
+// nothing, if any entry would land outside dir (absolute, drive-letter, backslash or ".." names),
+// is a symbolic link, or the entries add up to more than maxTotal bytes (SR-09).
+constexpr qint64 kMaxUnzipTotal = qint64(1) << 30;   // 1 GiB, the same as the cap on one entry
+bool unzipTo(const QByteArray& z, const QString& dir, QString* err, qint64 maxTotal = kMaxUnzipTotal);
+
 // Post-processing for meshes built from triangles/polygons.
 void cleanupImportedMesh(Entities& E, const ImportOptions& opt);
 

@@ -141,6 +141,98 @@ static QByteArray zipOf(const std::vector<std::pair<QString, QByteArray>>& files
     return z;
 }
 
+// a stored (or, with deflate, compressed) zip written byte by byte, so a test can give it names,
+// sizes and file modes no honest zip program would write
+struct RawEntry { QByteArray name; QByteArray data; bool deflate = false; quint32 declaredSize = 0; quint32 unixMode = 0; };
+static QByteArray rawZip(const std::vector<RawEntry>& files) {
+    QByteArray z, cd;
+    for (const RawEntry& e : files) {
+        QByteArray data = e.deflate ? deflateRaw(e.data) : e.data;
+        quint32 usize = e.declaredSize ? e.declaredSize : quint32(e.data.size());
+        quint32 crc = crc32(0, (const Bytef*)e.data.constData(), e.data.size());
+        quint32 off = z.size();
+        put32(z, 0x04034b50); put16(z, 20); put16(z, 0); put16(z, e.deflate ? 8 : 0); put16(z, 0); put16(z, 0); put32(z, crc);
+        put32(z, data.size()); put32(z, usize); put16(z, e.name.size()); put16(z, 0); z += e.name; z += data;
+        put32(cd, 0x02014b50); put16(cd, e.unixMode ? (3 << 8) | 20 : 20); put16(cd, 20); put16(cd, 0); put16(cd, e.deflate ? 8 : 0);
+        put16(cd, 0); put16(cd, 0); put32(cd, crc);
+        put32(cd, data.size()); put32(cd, usize); put16(cd, e.name.size()); put16(cd, 0); put16(cd, 0); put16(cd, 0);
+        put16(cd, 0); put32(cd, e.unixMode << 16); put32(cd, off); cd += e.name;
+    }
+    quint32 cdo = z.size();
+    z += cd;
+    put32(z, 0x06054b50); put16(z, 0); put16(z, 0); put16(z, files.size()); put16(z, files.size()); put32(z, cd.size()); put32(z, cdo); put16(z, 0);
+    return z;
+}
+
+// SR-09: a zip inside a .kmz or .3mf must not write outside the folder it is unpacked into, nor
+// unpack without end
+static void testZipSafety(const QString& base) {
+    QDir(base).mkpath("zs/outside");
+    QString outside = base + "/zs/outside";
+    auto fresh = [&](const QString& name) { QString d = base + "/zs/" + name; QDir(d).removeRecursively(); QDir().mkpath(d); return d; };
+    auto emptyDir = [](const QString& d) { return QDir(d).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System).isEmpty(); };
+    QByteArray abs = (outside + "/abs.txt").toUtf8();
+    struct Bad { const char* what; std::vector<RawEntry> files; };
+    std::vector<Bad> bad = {
+        {"absolute", {{"ok.txt", "fine"}, {abs, "pwned"}}},
+        {"dotdot", {{"ok.txt", "fine"}, {"../outside/dotdot.txt", "pwned"}}},
+        {"dotdot-inner", {{"ok.txt", "fine"}, {"a/b/../../../outside/inner.txt", "pwned"}}},
+        {"drive", {{"ok.txt", "fine"}, {"C:/Windows/evil.txt", "pwned"}}},
+        {"drive-relative", {{"ok.txt", "fine"}, {"C:evil.txt", "pwned"}}},
+        {"backslash", {{"ok.txt", "fine"}, {"..\\outside\\bs.txt", "pwned"}}},
+        {"unc", {{"ok.txt", "fine"}, {"\\\\server\\share\\x.txt", "pwned"}}},
+        {"absolute-dir", {{"ok.txt", "fine"}, {(outside + "/d/").toUtf8(), ""}}},
+        {"symlink", {{"ok.txt", "fine"}, {"link", outside.toUtf8(), false, 0, 0120777}, {"link/through.txt", "pwned"}}},
+        // three entries saying 768 MiB each: 2.25 GiB in all, each under the 1 GiB cap on one entry
+        {"too-large-declared", {{"ok.txt", "fine"}, {"a.bin", QByteArray(4096, 'a'), true, 0x30000000u},
+                                {"b.bin", QByteArray(4096, 'b'), true, 0x30000000u}, {"c.bin", QByteArray(4096, 'c'), true, 0x30000000u}}},
+    };
+    for (const Bad& t : bad) {
+        QString d = fresh(QString("t-") + t.what), err;
+        bool ok = unzipTo(rawZip(t.files), d, &err);
+        CHECK(!ok);
+        CHECK(!err.isEmpty());
+        CHECK(emptyDir(d));   // refused before anything was written, ok.txt included
+        if (ok || !emptyDir(d)) std::printf("  zip safety %s: ok=%d err=%s\n", t.what, ok, qPrintable(err));
+    }
+    // a real total over the cap: 3 x 64 KiB that deflate to almost nothing, cap 128 KiB
+    {
+        QString d = fresh("t-total"), err;
+        QByteArray zip = rawZip({{"a.bin", QByteArray(65536, 'a'), true}, {"b.bin", QByteArray(65536, 'b'), true}, {"c.bin", QByteArray(65536, 'c'), true}});
+        CHECK(zip.size() < 4096);
+        CHECK(!unzipTo(zip, d, &err, 128 * 1024) && err.contains("more than"));
+        CHECK(emptyDir(d));
+        QString d2 = fresh("t-total-ok");
+        CHECK(unzipTo(zip, d2, &err, 256 * 1024));
+        CHECK(QFileInfo(d2 + "/c.bin").size() == 65536);
+    }
+    // nothing at all landed outside, or beside the folders the archives were unpacked into
+    CHECK(emptyDir(outside));
+    CHECK(!QFile::exists(base + "/zs/ok.txt") && !QFile::exists(base + "/outside") && !QFile::exists(base + "/zs/evil.txt"));
+    CHECK(!QFile::exists("C:/Windows/evil.txt") && !QFile::exists("C:evil.txt"));
+    // a normal archive still unpacks, folders, ".." inside a name ("v1..2") and all
+    {
+        QString d = fresh("t-normal"), err;
+        CHECK(unzipTo(rawZip({{"doc.kml", "<kml/>"}, {"models/", ""}, {"models/cube v1..2.dae", "<COLLADA/>", true}, {"./textures/a.png", "png"}}), d, &err));
+        QFile f(d + "/models/cube v1..2.dae");
+        CHECK(f.open(QIODevice::ReadOnly) && f.readAll() == "<COLLADA/>");
+        CHECK(QFile::exists(d + "/doc.kml") && QFile::exists(d + "/textures/a.png"));
+    }
+    // and through the importers: a .kmz or .3mf with an escaping entry fails with a message
+    {
+        QString p = base + "/zs/evil.kmz", err;
+        { QFile f(p); f.open(QIODevice::WriteOnly); f.write(rawZip({{"doc.kml", "<kml><Document/></kml>"}, {"../../kmz-escaped.txt", "pwned"}, {abs, "pwned"}})); }
+        Model m;
+        ImportOptions io;
+        CHECK(importFile(m, m.root, p, io, &err) < 0 && err.contains("outside"));
+        QString p3 = base + "/zs/evil.3mf";
+        { QFile f(p3); f.open(QIODevice::WriteOnly); f.write(rawZip({{"3D/3dmodel.model", "<model/>"}, {abs, "pwned"}})); }
+        CHECK(importFile(m, m.root, p3, io, &err) < 0 && err.contains("outside"));
+        CHECK(emptyDir(outside));
+        CHECK(!QFile::exists(QDir::tempPath() + "/kmz-escaped.txt") && !QFile::exists(QDir::cleanPath(QDir::tempPath() + "/../kmz-escaped.txt")));
+    }
+}
+
 static void testKMZ(const QString& dir) {
     // a 1 m cube in COLLADA, placed twice: at the reference point, and 10 m east turned 90°
     QString dae = R"(<?xml version="1.0"?><COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
@@ -466,6 +558,7 @@ static void testImports() {
     QTemporaryDir d;
     test3DS(d.path());
     testKMZ(d.path());
+    testZipSafety(d.path());
     testIFC(d.path());
     testExports2(d.path());
 }
