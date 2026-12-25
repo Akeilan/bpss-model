@@ -666,9 +666,22 @@ private:
         act("closegroup");
         check(!d->inContext(), "close component");
         check(!w->groupTab_->visible, "Group Editing tab hides again");
+        // SR-83: exploding one thing leaves unrelated, unplaced definitions alone
+        int spare = d->model.addDef("Spare part", false);
+        geom::addPolyline(d->model.defs[spare].ents, {Vec3(0, 0, 0), Vec3(100, 0, 0), Vec3(100, 100, 0)}, true);
         d->setSelection({{EntKind::Instance, 0}});
         act("explode");
         check(faces() == 6, QString("explode (faces %1)").arg(faces()));
+        check(d->model.defs[spare].alive, "explode keeps an unplaced component (only Purge removes it)");
+        act("selectall");
+        act("makegroup");
+        settle(100);
+        int gi = -1;
+        for (int i = 0; i < (int)E().insts.size(); ++i) if (E().insts[i].alive) gi = i;
+        int grp = insts() == 1 && gi >= 0 ? E().insts[gi].def : -1;
+        d->setSelection({{EntKind::Instance, gi}});
+        act("explode");
+        check(grp >= 0 && !d->model.defs[grp].alive && d->model.defs[spare].alive, "an exploded group's own definition goes, the spare stays");
         validate("clipboard");
     }
 

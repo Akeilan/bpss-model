@@ -484,7 +484,9 @@ void Document::explode(int inst) {
         if (r.kind == EntKind::Face && in.material >= 0 && A.faces[r.id].matFront < 0) A.faces[r.id].matFront = in.material;
         if (r.kind == EntKind::Instance && in.material >= 0 && A.insts[r.id].material < 0) A.insts[r.id].material = in.material;
     }
-    model.purgeUnused();
+    // only what exploding left unplaced goes: the exploded group. Components, placed or not,
+    // stay in the model until an explicit Purge (SR-83)
+    model.dropUnusedGroups();
     setSelection(res);
 }
 
