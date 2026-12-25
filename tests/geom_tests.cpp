@@ -347,6 +347,57 @@ static void testSaveLoad() {
     NEAR(geom::volume(m2.root), 1e9, 1);
 }
 
+// SR-63: a damaged count in a .gbl is refused, not believed: every 4 bytes of a saved model in
+// turn are replaced by a huge count, and loading must fail (or succeed) without trying to
+// allocate gigabytes (std::bad_alloc / std::length_error on the old code).
+static void testCorruptCounts() {
+    Model m;
+    box(m.root, 0, 0, 1000, 1000, 1000);
+    m.addMaterial("Brick", QColor(150, 60, 40));
+    Model c;
+    box(c.root, 0, 0, 10, 10, 10);
+    m.defs.push_back(ComponentDef());
+    m.defs.back().name = "Part";
+    m.defs.back().ents = c.root;
+    Scene sc;
+    sc.name = "One";
+    m.scenes.push_back(sc);
+    const QByteArray good = saveModel(m, false);
+    Model back;
+    CHECK(loadModel(back, good));
+    // the material count of an otherwise empty model, found where one material changes it
+    {
+        Model e0, e1;
+        e1.addMaterial("Brick", QColor(150, 60, 40));
+        QByteArray a = saveModel(e0, false), b = saveModel(e1, false);
+        int at = 0;
+        while (at < a.size() && at < b.size() && a[at] == b[at]) ++at;
+        at -= 3;
+        CHECK(at > 8 && a.mid(at, 4) == QByteArray("\0\0\0\0", 4));
+        a[at] = char(0x7F); a[at + 1] = char(0xFF); a[at + 2] = char(0xFF); a[at + 3] = char(0xF0);
+        Model r;
+        QString err;
+        bool ok = true, threw = false;
+        try { ok = loadModel(r, a, &err); } catch (const std::exception&) { threw = true; }
+        CHECK(!threw && !ok && !err.isEmpty());   // two billion materials in a few bytes: refused
+        if (threw) return;   // the old reader: the sweep below would take gigabytes
+    }
+    int threw = 0, loaded = 0;
+    for (int i = 8; i + 4 <= good.size(); ++i) {
+        QByteArray d = good;
+        d[i] = char(0xFF); d[i + 1] = char(0xFF); d[i + 2] = char(0xFF); d[i + 3] = char(0xF0);
+        Model r;
+        QString err;
+        try {
+            if (loadModel(r, d, &err)) ++loaded;
+        } catch (const std::exception&) {
+            ++threw;
+        }
+    }
+    CHECK(threw == 0);
+    std::printf("corrupt counts: %d positions, %d threw, %d still loaded\n", (int)good.size() - 11, threw, loaded);
+}
+
 // SR-42: no component inside itself; groups inside components are kept
 static void testNesting() {
     Model m;
@@ -881,6 +932,7 @@ int main(int argc, char** argv) {
     testDynamic();
     testImports();
     testPushPullFuzz();
+    testCorruptCounts();
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

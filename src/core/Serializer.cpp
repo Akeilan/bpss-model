@@ -16,6 +16,23 @@ static QDataStream& operator<<(QDataStream& s, const Plane& p) { return s << p.n
 static QDataStream& operator>>(QDataStream& s, Plane& p) { return s >> p.n >> p.d; }
 static QDataStream& operator<<(QDataStream& s, const Mat4& m) { for (double d : m.m) s << d; return s; }
 static QDataStream& operator>>(QDataStream& s, Mat4& m) { for (double& d : m.m) s >> d; return s; }
+// A count read from the file is only believed if the rest of the file could hold that many
+// items of at least `minBytes` each; otherwise the stream is marked damaged and the count is 0,
+// so a few corrupt bytes can't ask for gigabytes before the read fails.
+static bool readCount(QDataStream& s, quint32& n, qint64 minBytes) {
+    n = 0;
+    quint32 v = 0;
+    s >> v;
+    if (s.status() != QDataStream::Ok) return false;
+    const qint64 avail = s.device() ? s.device()->bytesAvailable() : 0;
+    if (minBytes > 0 && (qint64)v > avail / minBytes) {
+        s.setStatus(QDataStream::ReadCorruptData);
+        return false;
+    }
+    n = v;
+    return true;
+}
+
 static void writeAttrs(QDataStream& s, const std::vector<DynAttr>& a) {
     s << (quint32)a.size();
     for (auto& x : a) {
@@ -25,15 +42,14 @@ static void writeAttrs(QDataStream& s, const std::vector<DynAttr>& a) {
 }
 static void readAttrs(QDataStream& s, std::vector<DynAttr>& a) {
     quint32 n;
-    s >> n;
-    if (n > 100000) { s.setStatus(QDataStream::ReadCorruptData); return; }
+    if (!readCount(s, n, 24) || n > 100000) { s.setStatus(QDataStream::ReadCorruptData); return; }
     a.resize(n);
     for (auto& x : a) {
         qint32 acc;
         quint32 no;
-        s >> x.name >> x.formula >> x.value >> x.label >> x.units >> acc >> no;
+        s >> x.name >> x.formula >> x.value >> x.label >> x.units >> acc;
         x.access = acc;
-        if (no > 100000) { s.setStatus(QDataStream::ReadCorruptData); return; }
+        if (!readCount(s, no, 8) || no > 100000) { s.setStatus(QDataStream::ReadCorruptData); return; }
         x.options.resize(no);
         for (auto& o : x.options) s >> o.first >> o.second;
     }
@@ -51,7 +67,8 @@ static void writeIntVec(QDataStream& s, const std::vector<int>& v) {
     for (int x : v) s << (qint32)x;
 }
 static void readIntVec(QDataStream& s, std::vector<int>& v) {
-    quint32 n; s >> n;
+    quint32 n;
+    readCount(s, n, 4);
     v.resize(n);
     for (auto& x : v) { qint32 y; s >> y; x = y; }
 }
@@ -142,18 +159,17 @@ static void writeEntities(QDataStream& s, const Entities& in) {
 static bool readEntities(QDataStream& s, Entities& E, quint32 version) {
     E.clear();
     quint32 n;
-    s >> n;
-    if (n > 100000000) return false;
+    if (!readCount(s, n, 24) || n > 100000000) return false;
     E.verts.resize(n);
     for (auto& v : E.verts) s >> v.p;
-    s >> n;
+    if (!readCount(s, n, 103)) return false;
     E.curves.resize(n);
     for (auto& c : E.curves) {
         qint32 seg;
         s >> c.isArc >> c.closed >> c.polygon >> c.center >> c.normal >> c.xaxis >> c.radius >> c.startAng >> c.endAng >> seg;
         c.segments = seg;
     }
-    s >> n;
+    if (!readCount(s, n, 23)) return false;
     E.edges.resize(n);
     for (size_t i = 0; i < n; ++i) {
         Edge& e = E.edges[i];
@@ -164,12 +180,13 @@ static bool readEntities(QDataStream& s, Entities& E, quint32 version) {
         E.verts[a].edges.push_back((int)i);
         E.verts[b].edges.push_back((int)i);
     }
-    s >> n;
+    if (!readCount(s, n, 40)) return false;
     E.faces.resize(n);
     for (size_t i = 0; i < n; ++i) {
         Face& f = E.faces[i];
         readIntVec(s, f.outer);
-        quint32 nh; s >> nh;
+        quint32 nh;
+        if (!readCount(s, nh, 4)) return false;
         f.holes.resize(nh);
         for (auto& h : f.holes) readIntVec(s, h);
         qint32 mf, mb, tag;
@@ -179,7 +196,7 @@ static bool readEntities(QDataStream& s, Entities& E, quint32 version) {
         for (auto& h : f.holes) for (int v : h) if (v < 0 || v >= (int)E.verts.size()) return false;
         E.linkFace((int)i);
     }
-    s >> n;
+    if (!readCount(s, n, 146)) return false;
     E.insts.resize(n);
     for (auto& in : E.insts) {
         qint32 def, tag, mat;
@@ -192,16 +209,16 @@ static bool readEntities(QDataStream& s, Entities& E, quint32 version) {
             in.copyOf = co; in.copyIndex = ci;
         }
     }
-    s >> n;
+    if (!readCount(s, n, 54)) return false;
     E.guides.resize(n);
     for (auto& g : E.guides) { qint32 tag; s >> g.isPoint >> g.p >> g.dir >> g.hidden >> tag; g.tag = tag; }
-    s >> n;
+    if (!readCount(s, n, 83)) return false;
     E.dims.resize(n);
     for (auto& d : E.dims) { qint32 tag; s >> d.radial >> d.diameter >> d.a >> d.b >> d.offset >> d.textOverride >> d.hidden >> tag; d.tag = tag; }
-    s >> n;
+    if (!readCount(s, n, 74)) return false;
     E.texts.resize(n);
     for (auto& t : E.texts) { qint32 tag; s >> t.anchor >> t.leader >> t.screenText >> t.sx >> t.sy >> t.text >> t.hidden >> tag; t.tag = tag; }
-    s >> n;
+    if (!readCount(s, n, 42)) return false;
     E.sections.resize(n);
     for (auto& sp : E.sections) { qint32 tag; s >> sp.plane >> sp.name >> sp.active >> sp.hidden >> tag; sp.tag = tag; }
     (void)version;
@@ -341,17 +358,17 @@ bool loadModel(Model& m, const QByteArray& dataIn, QString* error) {
     nm.units.unit = (LengthUnit)unit; nm.units.precision = prec; nm.units.anglePrecision = aprec;
     s >> nm.axesOrigin >> nm.axesX >> nm.axesY >> nm.axesZ;
     quint32 n;
-    s >> n;
+    if (!readCount(s, n, 45)) { if (error) *error = "The file is truncated or damaged."; return false; }
     nm.materials.resize(n);
     for (auto& mt : nm.materials) {
         s >> mt.name >> mt.color >> mt.alpha >> mt.hasTexture >> mt.texturePng >> mt.texW >> mt.texH >> mt.colorize;
         mt.rev = nextRevision();
     }
-    s >> n;
+    if (!readCount(s, n, 20)) { if (error) *error = "The file is truncated or damaged."; return false; }
     nm.tags.resize(n);
     for (auto& t : nm.tags) { qint32 dash; s >> t.name >> t.visible >> t.color >> dash; t.dash = dash; }
     if (nm.tags.empty()) { Tag t; t.name = "Untagged"; nm.tags.push_back(t); }
-    s >> n;
+    if (!readCount(s, n, 12)) { if (error) *error = "The file is truncated or damaged."; return false; }
     nm.defs.resize(n);
     for (auto& d : nm.defs) {
         s >> d.name >> d.description >> d.isGroup >> d.alwaysFaceCamera >> d.glue >> d.cutsOpening;
@@ -362,12 +379,13 @@ bool loadModel(Model& m, const QByteArray& dataIn, QString* error) {
     readStyle(s, nm.style);
     readShadow(s, nm.shadow);
     readCam(s, nm.camera);
-    s >> n;
+    if (!readCount(s, n, 8)) { if (error) *error = "The file is truncated or damaged."; return false; }
     nm.scenes.resize(n);
     for (auto& sc : nm.scenes) {
         s >> sc.name >> sc.description;
         readCam(s, sc.cam);
-        quint32 nt; s >> nt;
+        quint32 nt;
+        if (!readCount(s, nt, 1)) break;
         sc.tagVisible.resize(nt);
         for (size_t i = 0; i < nt; ++i) { bool b; s >> b; sc.tagVisible[i] = b; }
         s >> sc.hasStyle;
