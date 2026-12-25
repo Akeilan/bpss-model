@@ -374,6 +374,14 @@ public:
     QString uniqueDefName(const QString& base) const;
     int addDef(const QString& name, bool group);
     int instanceCount(int def) const;
+    // True when definition `outer` is `inner` or places it somewhere inside, at any depth.
+    bool defContains(int outer, int inner) const;
+    // True when putting an instance of `def` into the entities of `into` (-1: the model itself)
+    // would put the definition inside itself, directly or through nesting.
+    bool wouldNestInItself(int def, int into) const { return into >= 0 && defContains(def, into); }
+    // Drops instances that point at no definition or that put a definition inside itself (a
+    // damaged or crafted file); returns how many were dropped.
+    int dropNestingCycles();
     BBox defBBox(int def) const;
     BBox entitiesBBox(const Entities& e, bool includeHidden = true) const;
     BBox worldBBox() const { return entitiesBBox(root); }

@@ -457,15 +457,71 @@ int Model::addDef(const QString& name, bool group) {
 
 int Model::instanceCount(int def) const {
     int n = 0;
+    std::vector<char> open(defs.size(), 0);   // definitions being walked: a loop is not followed
     std::function<void(const Entities&, int)> walk = [&](const Entities& e, int mult) {
         for (auto& in : e.insts) {
-            if (!in.alive) continue;
+            if (!in.alive || in.def < 0 || in.def >= (int)defs.size()) continue;
             if (in.def == def) n += mult;
-            else walk(defs[in.def].ents, mult);
+            else if (!open[in.def]) {
+                open[in.def] = 1;
+                walk(defs[in.def].ents, mult);
+                open[in.def] = 0;
+            }
         }
     };
     walk(root, 1);
     return n;
+}
+
+bool Model::defContains(int outer, int inner) const {
+    if (outer < 0 || inner < 0 || outer >= (int)defs.size() || inner >= (int)defs.size()) return false;
+    if (outer == inner) return true;
+    std::vector<char> seen(defs.size(), 0);
+    std::vector<int> todo{outer};
+    seen[outer] = 1;
+    while (!todo.empty()) {
+        int d = todo.back();
+        todo.pop_back();
+        for (auto& in : defs[d].ents.insts) {
+            if (!in.alive || in.def < 0 || in.def >= (int)defs.size()) continue;
+            if (in.def == inner) return true;
+            if (!seen[in.def]) { seen[in.def] = 1; todo.push_back(in.def); }
+        }
+    }
+    return false;
+}
+
+int Model::dropNestingCycles() {
+    int dropped = 0;
+    auto bad = [&](Entities& e) {
+        for (auto& in : e.insts)
+            if (in.alive && (in.def < 0 || in.def >= (int)defs.size())) { in.alive = false; ++dropped; }
+    };
+    bad(root);
+    for (auto& d : defs) bad(d.ents);
+    // Depth first from the model, then from whatever is left: an instance of a definition that is
+    // still open further up closes a loop, and is the one dropped. An explicit stack, so a deep
+    // file can't run out of it.
+    std::vector<char> state(defs.size(), 0);   // 0 not seen, 1 open, 2 done
+    struct Frame { int def; size_t next; };
+    auto from = [&](int start) {
+        std::vector<Frame> st{{start, 0}};
+        state[start] = 1;
+        while (!st.empty()) {
+            Frame& f = st.back();
+            Entities& e = defs[f.def].ents;
+            if (f.next >= e.insts.size()) { state[f.def] = 2; st.pop_back(); continue; }
+            Instance& in = e.insts[f.next++];
+            if (!in.alive) continue;
+            if (state[in.def] == 1) { in.alive = false; e.touch(); ++dropped; }
+            else if (state[in.def] == 0) { state[in.def] = 1; st.push_back({in.def, 0}); }
+        }
+    };
+    for (auto& in : root.insts)
+        if (in.alive && state[in.def] == 0) from(in.def);
+    for (int d = 0; d < (int)defs.size(); ++d)
+        if (state[d] == 0) from(d);
+    return dropped;
 }
 
 BBox Entities::ownBBox() const {
@@ -513,6 +569,9 @@ void Model::dropUnusedGroups() {
             }
         };
         walk(root);
+        // components stay until purged, even unplaced; the groups inside them are in use
+        for (size_t d = 0; d < defs.size(); ++d)
+            if (defs[d].alive && !defs[d].isGroup && !reached[d]) { reached[d] = 1; walk(defs[d].ents); }
         for (size_t d = 0; d < defs.size(); ++d)
             if (defs[d].alive && defs[d].isGroup && count[d] == 0) { defs[d].alive = false; defs[d].ents.clear(); changed = true; }
     }

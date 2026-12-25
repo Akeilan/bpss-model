@@ -347,6 +347,61 @@ static void testSaveLoad() {
     NEAR(geom::volume(m2.root), 1e9, 1);
 }
 
+// SR-42: no component inside itself; groups inside components are kept
+static void testNesting() {
+    Model m;
+    int a = m.addDef("A", false), b = m.addDef("B", false), c = m.addDef("C", false);
+    Instance ib; ib.def = b;
+    m.defs[a].ents.insts.push_back(ib);          // B inside A
+    Instance ic; ic.def = c;
+    m.defs[b].ents.insts.push_back(ic);          // C inside B
+    Instance ia; ia.def = a;
+    m.root.insts.push_back(ia);
+    CHECK(m.defContains(a, c));
+    CHECK(!m.defContains(c, a));
+    CHECK(m.wouldNestInItself(a, a));            // A into A
+    CHECK(m.wouldNestInItself(a, c));            // A into C, which is inside A
+    CHECK(!m.wouldNestInItself(c, a));
+    CHECK(!m.wouldNestInItself(a, -1));          // the model itself is always fine
+    CHECK(m.instanceCount(c) == 1);
+    // a damaged file with A inside C: counting still ends, and loading drops the loop
+    Instance loop; loop.def = a;
+    m.defs[c].ents.insts.push_back(loop);
+    CHECK(m.instanceCount(c) == 1);
+    Instance stray; stray.def = 99;
+    m.root.insts.push_back(stray);
+    Model l;
+    CHECK(loadModel(l, saveModel(m)));
+    CHECK(l.defs.size() == 3);
+    bool cycle = false;
+    for (int d = 0; d < (int)l.defs.size(); ++d)
+        for (auto& in : l.defs[d].ents.insts)
+            if (in.alive && l.defContains(in.def, d)) cycle = true;
+    CHECK(!cycle);
+    CHECK(l.instanceCount(2) == 1);
+    CHECK(m.dropNestingCycles() == 2);           // the loop and the stray pointer
+    CHECK(!m.defs[c].ents.insts[0].alive && m.defs[a].ents.insts[0].alive);   // the one closing it
+
+    // a group inside a component that isn't placed anywhere is still in use
+    Model g;
+    int comp = g.addDef("Shelf", false), grp = g.addDef("Group", true), lone = g.addDef("Group", true);
+    box(g.defs[grp].ents, 0, 0, 100, 100, 100);
+    box(g.defs[lone].ents, 0, 0, 100, 100, 100);
+    Instance ig; ig.def = grp;
+    g.defs[comp].ents.insts.push_back(ig);
+    g.dropUnusedGroups();
+    CHECK(g.defs[grp].alive);
+    CHECK(faces(g.defs[grp].ents) == 6);
+    CHECK(!g.defs[lone].alive);                  // a group nothing places still goes
+    Model g2;
+    CHECK(loadModel(g2, saveModel(g)));
+    CHECK(g2.defs.size() == 2);
+    if (g2.defs.size() == 2) {
+        CHECK(g2.defs[0].ents.aliveCount(EntKind::Instance) == 1);
+        CHECK(faces(g2.defs[1].ents) == 6);
+    }
+}
+
 static void testSolids() {
     Model m;
     int d1 = m.addDef("A", true), d2 = m.addDef("B", true);
@@ -810,6 +865,7 @@ int main(int argc, char** argv) {
     testPushPull();
     testCylinder();
     testSaveLoad();
+    testNesting();
     testSolids();
     testSolidsCoplanar();
     testFollowMe();

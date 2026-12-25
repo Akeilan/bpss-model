@@ -512,6 +512,10 @@ void Text3DPlaceTool::mouseMove(const MouseEv& e) { infer(e); }
 
 void Text3DPlaceTool::mousePress(const MouseEv& e) {
     if (e.button != Qt::LeftButton || def < 0) return;
+    if (doc()->model.wouldNestInItself(def, doc()->activeDef())) {
+        setStatus("A component can't be placed inside itself. Close this component first.");
+        return;
+    }
     infer(e);
     Mat4 inv = doc()->activeInv();
     Mat4 xf = Mat4::translation(inv.point(cur.p));

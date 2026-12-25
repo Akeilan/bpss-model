@@ -526,6 +526,10 @@ void MainWindow::buildTray() {
         if (def >= 0) emit comps->placeComponent(def);
     });
     connect(comps, &ComponentsPanel::placeComponent, this, [this](int def) {
+        if (doc_->model.wouldNestInItself(def, doc_->activeDef())) {
+            statusBar()->showMessage("A component can't be placed inside itself. Close this component first.", 5000);
+            return;
+        }
         auto* t = static_cast<Text3DPlaceTool*>(view_->toolById("place"));
         t->def = def;
         view_->setTool("place");

@@ -392,6 +392,7 @@ bool loadModel(Model& m, const QByteArray& dataIn, QString* error) {
         if (error) *error = "The file is truncated or damaged.";
         return false;
     }
+    nm.dropNestingCycles();   // a component inside itself would never finish drawing
     m = std::move(nm);
     return true;
 }
