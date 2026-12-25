@@ -261,8 +261,8 @@ void MainWindow::buildActions() {
     addAct("print", "&Print…", QKeySequence::Print, [this] { print(); });
     addAct("quit", "E&xit", QKeySequence::Quit, [this] { close(); });
     // Edit
-    addAct("undo", "&Undo", QKeySequence::Undo, [this] { if (view_->tool()) view_->tool()->reset(); doc_->undo(); }, "undo");
-    addAct("redo", "&Redo", QKeySequence("Ctrl+Y"), [this] { doc_->redo(); }, "redo");
+    addAct("undo", "&Undo", QKeySequence::Undo, [this] { if (view_->tool()) view_->tool()->reset(); stopPlacing(); doc_->undo(); }, "undo");
+    addAct("redo", "&Redo", QKeySequence("Ctrl+Y"), [this] { stopPlacing(); doc_->redo(); }, "redo");
     act_["redo"]->setShortcuts({QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")});
     addAct("cut", "Cu&t", QKeySequence::Cut, [this] { copy(true); });
     addAct("copy", "&Copy", QKeySequence::Copy, [this] { copy(false); });
@@ -1136,6 +1136,13 @@ void MainWindow::copy(bool cut) {
         doc_->eraseSelection();
         doc_->commit();
     }
+}
+
+void MainWindow::stopPlacing() {
+    auto* t = static_cast<Text3DPlaceTool*>(view_->toolById("place"));
+    if (!t) return;
+    t->def = -1;
+    if (view_->tool() == t) view_->setTool("select");
 }
 
 void MainWindow::paste(bool inPlace) {

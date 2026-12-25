@@ -510,8 +510,14 @@ void SectionTool::draw(Overlay& ov) {
 
 void Text3DPlaceTool::mouseMove(const MouseEv& e) { infer(e); }
 
+bool Text3DPlaceTool::defValid() {
+    // the definition may have gone (undo, a model opened) while the tool was waiting
+    if (def >= (int)doc()->model.defs.size() || (def >= 0 && !doc()->model.defs[def].alive)) def = -1;
+    return def >= 0;
+}
+
 void Text3DPlaceTool::mousePress(const MouseEv& e) {
-    if (e.button != Qt::LeftButton || def < 0) return;
+    if (e.button != Qt::LeftButton || !defValid()) return;
     if (doc()->model.wouldNestInItself(def, doc()->activeDef())) {
         setStatus("A component can't be placed inside itself. Close this component first.");
         return;
@@ -582,7 +588,7 @@ void Text3DPlaceTool::mousePress(const MouseEv& e) {
 }
 
 void Text3DPlaceTool::draw(Overlay& ov) {
-    if (def < 0) return;
+    if (!defValid()) return;
     BBox b = doc()->model.defBBox(def);
     if (b.valid()) {
         Mat4 m = Mat4::translation(cur.p);

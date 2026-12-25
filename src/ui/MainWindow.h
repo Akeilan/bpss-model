@@ -113,6 +113,8 @@ private:
     void refreshRecent();
     void copy(bool cut);
     void paste(bool inPlace);
+    // Undo or redo may take away the component being placed: placing stops first (SR-63).
+    void stopPlacing();
     void makeComponentDialog();
     void contextMenu(const QPoint& at);
     void modelInfo();

@@ -1339,6 +1339,21 @@ private:
         check(comps->list_->count() == 3 && comps->list_->item(0)->text() == "Bookshelf" && comps->list_->item(1)->text() == "Door",
               "the panel offers dynamic samples");
         check(!comps->showGroups_->isVisible(), "(Show groups is for the model's own list)");
+        // SR-63: undo while placing takes the new definition away; placing stops, nothing dangles
+        {
+            size_t defsBefore = d->model.defs.size();
+            emit comps->placeSample(0);
+            settle();
+            act("undo");
+            settle();
+            check(d->model.defs.size() == defsBefore, "undo takes the sample's definition away");
+            check(!v->tool() || v->tool()->id() != "place", "and placing stops");
+            move(Vec3(0, 0, 0));
+            click(Vec3(0, 0, 0));
+            settle();
+            check(insts() == 0, "a click afterwards places nothing");
+            validate("undo while placing");
+        }
         emit comps->placeSample(0);
         settle();
         check(v->tool() && v->tool()->id() == "place", "choosing one starts placing it");

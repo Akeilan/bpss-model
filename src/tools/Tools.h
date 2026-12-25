@@ -658,6 +658,7 @@ public:
     void mouseMove(const MouseEv& e) override;
     void draw(Overlay& ov) override;
     QString status() const override { return "Click to place the component."; }
+    bool defValid();
 };
 
 // Places clipboard contents at the cursor.
