@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds bpss-model_<version>_amd64.deb from this source tree.
-# Works on Zorin OS 17 (Ubuntu 22.04) and Zorin OS 18 (Ubuntu 24.04).
+# Releases are built on Ubuntu 24.04 (Zorin OS 18) only; no root and no chroot needed.
 #   sudo apt install qt6-base-dev libqt6opengl6-dev libgl1-mesa-dev libglu1-mesa-dev cmake ninja-build g++ dpkg-dev
 #   ./packaging/build-deb.sh
 set -euo pipefail
