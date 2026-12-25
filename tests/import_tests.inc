@@ -554,11 +554,133 @@ static void testExports2(const QString& dir) {
     CHECK(!exportFile(e, dir + "/e.kmz", eo, &err) && !err.isEmpty());
 }
 
+// SR-75: textures, buffers and material libraries a model names are read from its own folder only
+static void testReferencedFiles(const QString& base) {
+    QString dir = base + "/refs", mdir = dir + "/model";
+    QDir().mkpath(mdir + "/sub");
+    auto png = [](const QString& p, Qt::GlobalColor c) { QImage i(2, 2, QImage::Format_RGB32); i.fill(c); i.save(p, "PNG"); };
+    png(dir + "/secret.png", Qt::red);       // beside the model's folder, not in it
+    png(mdir + "/tex.png", Qt::green);
+    png(mdir + "/sub/inner.png", Qt::blue);
+    QFile::link(dir + "/secret.png", mdir + "/link.png");
+    QString secretAbs = QFileInfo(dir + "/secret.png").absoluteFilePath();
+
+    // the helper itself
+    CHECK(referencedFile(mdir, mdir, "tex.png") == QFileInfo(mdir + "/tex.png").canonicalFilePath());
+    CHECK(!referencedFile(mdir, mdir, "sub/../tex.png").isEmpty());
+    CHECK(!referencedFile(mdir, mdir, "sub\\inner.png").isEmpty());
+    CHECK(!referencedFile(mdir, mdir + "/sub", "../tex.png").isEmpty());   // up, but still inside
+    CHECK(referencedFile(mdir, mdir, "../secret.png").isEmpty());
+    CHECK(referencedFile(mdir, mdir, "sub/../../secret.png").isEmpty());
+    CHECK(referencedFile(mdir, mdir, "..\\secret.png").isEmpty());
+    CHECK(referencedFile(mdir, mdir, secretAbs).isEmpty());
+    CHECK(referencedFile(mdir, mdir, "file://" + secretAbs).isEmpty());
+    CHECK(referencedFile(mdir, mdir, "C:/secret.png").isEmpty());
+    CHECK(referencedFile(mdir, mdir, "link.png").isEmpty());               // a link out of the folder
+    CHECK(referencedFile(mdir, mdir, "missing.png").isEmpty());
+    CHECK(referencedFile(mdir, mdir, "").isEmpty());
+
+    auto textured = [](const Model& m, const QString& name) {
+        for (auto& mt : m.materials) if (mt.name == name) return mt.hasTexture;
+        return false;
+    };
+    ImportOptions io;
+    QString err;
+    // OBJ + MTL
+    {
+        QFile f(mdir + "/a.mtl"); f.open(QIODevice::WriteOnly);
+        f.write(QString("newmtl Good\nKd 1 1 1\nmap_Kd tex.png\nnewmtl Up\nmap_Kd ../secret.png\nnewmtl Abs\nmap_Kd %1\n"
+                        "newmtl Link\nmap_Kd link.png\n").arg(secretAbs).toUtf8());
+    }
+    {
+        QFile f(mdir + "/a.obj"); f.open(QIODevice::WriteOnly);
+        f.write("mtllib a.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nv 1 0 1\nv 1 1 1\nv 0 1 1\n"
+                "usemtl Good\nf 1 2 3\nusemtl Up\nf 5 6 7\nusemtl Abs\nf 1 2 6\nusemtl Link\nf 3 4 8\n");
+    }
+    Model mo;
+    CHECK(importFile(mo, mo.root, mdir + "/a.obj", io, &err) >= 0);
+    CHECK(textured(mo, "Good"));
+    CHECK(!textured(mo, "Up") && !textured(mo, "Abs") && !textured(mo, "Link"));
+    {   // a material library outside the folder isn't read at all
+        QFile l(dir + "/out.mtl"); l.open(QIODevice::WriteOnly); l.write("newmtl Outside\nmap_Kd model/tex.png\n");
+        QFile f(mdir + "/b.obj"); f.open(QIODevice::WriteOnly);
+        f.write("mtllib ../out.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nusemtl Outside\nf 1 2 3\n");
+    }
+    Model mb;
+    importFile(mb, mb.root, mdir + "/b.obj", io, &err);
+    CHECK(!textured(mb, "Outside"));   // its texture would have been model/tex.png
+
+    // COLLADA
+    auto dae = [](const QString& ref) {
+        return QString(R"(<?xml version="1.0"?><COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+<asset><unit meter="1"/><up_axis>Z_UP</up_axis></asset>
+<library_images><image id="img"><init_from>%1</init_from></image></library_images>
+<library_effects><effect id="fx"><profile_COMMON><technique sid="t"><lambert><diffuse><texture texture="img" texcoord="uv"/></diffuse></lambert></technique></profile_COMMON></effect></library_effects>
+<library_materials><material id="mat" name="Wood"><instance_effect url="#fx"/></material></library_materials>
+<library_geometries><geometry id="g"><mesh><source id="p"><float_array id="pa" count="9">0 0 0 1 0 0 1 1 0</float_array>
+<technique_common><accessor source="#pa" count="3" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source>
+<vertices id="v"><input semantic="POSITION" source="#p"/></vertices>
+<triangles count="1" material="m"><input semantic="VERTEX" source="#v" offset="0"/><p>0 1 2</p></triangles></mesh></geometry></library_geometries>
+<library_visual_scenes><visual_scene id="s"><node id="n"><instance_geometry url="#g"><bind_material><technique_common><instance_material symbol="m" target="#mat"/></technique_common></bind_material></instance_geometry></node></visual_scene></library_visual_scenes>
+<scene><instance_visual_scene url="#s"/></scene></COLLADA>)").arg(ref);
+    };
+    for (auto [ref, ok] : std::vector<std::pair<QString, bool>>{{"tex.png", true}, {"sub/inner.png", true}, {"../secret.png", false},
+                                                                {"file://" + secretAbs, false}, {secretAbs, false}, {"link.png", false}}) {
+        { QFile f(mdir + "/c.dae"); f.open(QIODevice::WriteOnly); f.write(dae(ref).toUtf8()); }
+        Model mc;
+        CHECK(importFile(mc, mc.root, mdir + "/c.dae", io, &err) >= 0);
+        if (textured(mc, "Wood") != ok) std::printf("  dae texture %s: %s\n", qPrintable(ref), ok ? "not read" : "read");
+        CHECK(textured(mc, "Wood") == ok);
+    }
+
+    // glTF: geometry from a data: URI (still fine), the picture by name; a buffer outside the folder
+    QByteArray tri;
+    for (float v : {0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 1.f, 0.f}) putF(tri, v);
+    QFile::copy(dir + "/secret.png", dir + "/secret2.png");
+    { QFile f(dir + "/tri.bin"); f.open(QIODevice::WriteOnly); f.write(tri); }
+    { QFile f(mdir + "/tri.bin"); f.open(QIODevice::WriteOnly); f.write(tri); }
+    auto gltf = [&](const QString& buf, const QString& img) {
+        QJsonObject d{{"asset", QJsonObject{{"version", "2.0"}}}, {"scene", 0},
+                      {"scenes", QJsonArray{QJsonObject{{"nodes", QJsonArray{0}}}}},
+                      {"nodes", QJsonArray{QJsonObject{{"mesh", 0}}}},
+                      {"meshes", QJsonArray{QJsonObject{{"primitives", QJsonArray{QJsonObject{{"attributes", QJsonObject{{"POSITION", 0}}}, {"material", 0}}}}}}},
+                      {"materials", QJsonArray{QJsonObject{{"name", "Paint"}, {"pbrMetallicRoughness", QJsonObject{{"baseColorTexture", QJsonObject{{"index", 0}}}}}}}},
+                      {"textures", QJsonArray{QJsonObject{{"source", 0}}}},
+                      {"images", QJsonArray{QJsonObject{{"uri", img}}}},
+                      {"buffers", QJsonArray{QJsonObject{{"uri", buf}, {"byteLength", 36}}}},
+                      {"bufferViews", QJsonArray{QJsonObject{{"buffer", 0}, {"byteLength", 36}}}},
+                      {"accessors", QJsonArray{QJsonObject{{"bufferView", 0}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}}}}};
+        QFile f(mdir + "/t.gltf"); f.open(QIODevice::WriteOnly); f.write(QJsonDocument(d).toJson());
+    };
+    auto faceCount = [](const Model& m) {
+        int n = faces(m.root);
+        for (auto& df : m.defs) if (df.alive) n += faces(df.ents);
+        return n;
+    };
+    QString dataUri = "data:application/octet-stream;base64," + QString::fromLatin1(tri.toBase64());
+    struct G { QString buf, img; bool geom, tex; };
+    for (const G& g : std::vector<G>{{dataUri, "tex.png", true, true}, {"tri.bin", "sub/inner.png", true, true},
+                                     {dataUri, "../secret.png", true, false}, {dataUri, "%2e%2e/secret.png", true, false},
+                                     {dataUri, "file://" + secretAbs, true, false}, {dataUri, "link.png", true, false},
+                                     {"../tri.bin", "tex.png", false, true}, {secretAbs, "tex.png", false, true}}) {
+        gltf(g.buf, g.img);
+        Model mg;
+        QString e2;
+        importFile(mg, mg.root, mdir + "/t.gltf", io, &e2);
+        bool gotGeom = faceCount(mg) > 0, gotTex = textured(mg, "Paint");
+        if (gotGeom != g.geom || gotTex != g.tex)
+            std::printf("  gltf %s / %s: geometry %d texture %d\n", qPrintable(g.buf.left(20)), qPrintable(g.img), gotGeom, gotTex);
+        CHECK(gotGeom == g.geom);
+        CHECK(gotTex == g.tex);
+    }
+}
+
 static void testImports() {
     QTemporaryDir d;
     test3DS(d.path());
     testKMZ(d.path());
     testZipSafety(d.path());
+    testReferencedFiles(d.path());
     testIFC(d.path());
     testExports2(d.path());
 }

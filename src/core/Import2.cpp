@@ -1224,12 +1224,15 @@ bool importKMZ(Model& m, Entities& E, const QString& path, const ImportOptions& 
     double lat0 = models[0].lat * kPi / 180, lon0 = models[0].lon * kPi / 180, alt0 = models[0].alt;
     int done = 0;
     for (auto& mm : models) {
-        QString dae = QDir(QFileInfo(kml.isEmpty() ? d.filePath("x") : kml).absolutePath()).filePath(mm.href);
-        if (!QFile::exists(dae)) dae = d.filePath(mm.href);
-        if (!QFile::exists(dae)) continue;
+        // the model and its textures stay inside the unpacked archive (SR-75)
+        QString dae = referencedFile(tmp.path(), QFileInfo(kml.isEmpty() ? d.filePath("x") : kml).absolutePath(), mm.href);
+        if (dae.isEmpty()) dae = referencedFile(tmp.path(), tmp.path(), mm.href);
+        if (dae.isEmpty()) continue;
         QString e2;
         size_t before = E.insts.size();
-        if (importDAEInto(m, E, dae, opt, &e2) < 0) continue;
+        ImportOptions inner = opt;
+        inner.confineTo = tmp.path();
+        if (importDAEInto(m, E, dae, inner, &e2) < 0) continue;
         double east = (mm.lon * kPi / 180 - lon0) * std::cos(lat0) * R, north = (mm.lat * kPi / 180 - lat0) * R, up = mm.alt - alt0;
         // KML heading turns clockwise from north
         Mat4 xf = Mat4::translation(Vec3(east, north, up) * 1000.0) * Mat4::rotation({0, 0, 1}, -mm.heading * kPi / 180) *
@@ -1298,16 +1301,20 @@ bool importGLTF(Model& m, Entities& E, const QString& path, const ImportOptions&
         }
     }
     QDir dir = QFileInfo(path).dir();
+    QString confine = opt.confineTo.isEmpty() ? dir.absolutePath() : opt.confineTo;
+    // a file the glTF names: inside its folder only (SR-75)
+    auto readRef = [&](const QString& uri) -> QByteArray {
+        QString fn = referencedFile(confine, dir.absolutePath(), QUrl::fromPercentEncoding(uri.toUtf8()));
+        QFile rf(fn);
+        return !fn.isEmpty() && rf.open(QIODevice::ReadOnly) ? rf.readAll() : QByteArray();
+    };
     // buffers
     std::vector<QByteArray> buffers;
     for (auto bv : doc["buffers"].toArray()) {
         QString uri = bv.toObject()["uri"].toString();
         if (uri.isEmpty()) buffers.push_back(bin);
         else if (uri.startsWith("data:")) buffers.push_back(QByteArray::fromBase64(uri.section(',', 1).toLatin1()));
-        else {
-            QFile bf(dir.filePath(QUrl::fromPercentEncoding(uri.toUtf8())));
-            buffers.push_back(bf.open(QIODevice::ReadOnly) ? bf.readAll() : QByteArray());
-        }
+        else buffers.push_back(readRef(uri));
     }
     QJsonArray views = doc["bufferViews"].toArray(), accs = doc["accessors"].toArray();
     auto viewBytes = [&](int vi, int* stride) -> QByteArray {
@@ -1361,8 +1368,7 @@ bool importGLTF(Model& m, Entities& E, const QString& path, const ImportOptions&
         if (im.contains("bufferView")) return viewBytes(im["bufferView"].toInt(), nullptr);
         QString uri = im["uri"].toString();
         if (uri.startsWith("data:")) return QByteArray::fromBase64(uri.section(',', 1).toLatin1());
-        QFile imf(dir.filePath(QUrl::fromPercentEncoding(uri.toUtf8())));
-        return imf.open(QIODevice::ReadOnly) ? imf.readAll() : QByteArray();
+        return readRef(uri);
     };
     int k = 0;
     for (auto mv : doc["materials"].toArray()) {
@@ -1545,9 +1551,10 @@ bool import3MF(Model& m, Entities& E, const QString& path, const ImportOptions& 
     std::map<QString, double> unitOf;
     std::function<bool(const QString&)> load = [&](const QString& file) {
         if (docs.count(file)) return true;
-        QFile mf(d.filePath(file));
+        QString fn = referencedFile(tmp.path(), tmp.path(), file);   // inside the package only
+        QFile mf(fn);
         QDomDocument md;
-        if (!mf.open(QIODevice::ReadOnly) || !md.setContent(&mf, true)) return false;
+        if (fn.isEmpty() || !mf.open(QIODevice::ReadOnly) || !md.setContent(&mf, true)) return false;
         docs[file] = md;
         QDomElement root = md.documentElement();
         static const std::map<QString, double> u = {{"micron", 0.001}, {"millimeter", 1}, {"centimeter", 10}, {"inch", 25.4}, {"foot", 304.8}, {"meter", 1000}};

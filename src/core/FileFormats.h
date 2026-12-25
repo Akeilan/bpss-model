@@ -9,6 +9,9 @@ struct ImportOptions {
     double smoothAngle = 20;      // soften edges with dihedral angle below this (degrees)
     bool swapYZ = false;          // Y-up source
     bool asGroup = true;
+    // Files a model refers to (materials, textures, buffers) must lie inside this folder; empty:
+    // the model file's own folder (SR-75).
+    QString confineTo;
 };
 
 struct ExportOptions {
@@ -47,6 +50,12 @@ void collectWorld(const Model& m, std::vector<WorldTri>& tris, std::vector<World
 // is a symbolic link, or the entries add up to more than maxTotal bytes (SR-09).
 constexpr qint64 kMaxUnzipTotal = qint64(1) << 30;   // 1 GiB, the same as the cap on one entry
 bool unzipTo(const QByteArray& z, const QString& dir, QString* err, qint64 maxTotal = kMaxUnzipTotal);
+
+// The file a model refers to by `ref` (a texture, buffer or material library), taken relative to
+// the folder `base`. Empty when ref is absolute (a leading slash, a drive letter, "file://") or
+// when it resolves, after ".." and symbolic links, to a place outside the folder `root`, or when
+// the file isn't there. Backslashes count as folder separators (SR-75).
+QString referencedFile(const QString& root, const QString& base, const QString& ref);
 
 // Post-processing for meshes built from triangles/polygons.
 void cleanupImportedMesh(Entities& E, const ImportOptions& opt);

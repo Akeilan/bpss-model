@@ -278,9 +278,22 @@ void collectWorld(const Model& m, std::vector<WorldTri>& tris, std::vector<World
 
 // ------------------------------------------------------------------ OBJ
 
+QString referencedFile(const QString& root, const QString& base, const QString& ref) {
+    QString r = ref.trimmed();
+    r.replace('\\', '/');
+    if (r.isEmpty() || r.contains(QChar(0)) || r.startsWith('/') || r.contains("://")) return {};
+    if (r.size() >= 2 && r[1] == ':') return {};   // a drive letter
+    QString canonRoot = QFileInfo(root).canonicalFilePath();
+    if (canonRoot.isEmpty()) return {};
+    QString path = QDir::cleanPath(QDir(base).absolutePath() + "/" + r);
+    QString canon = QFileInfo(path).canonicalFilePath();   // links followed; empty if missing
+    if (canon.isEmpty() || !canon.startsWith(canonRoot + "/")) return {};
+    return canon;
+}
+
 struct ObjMat { QString name; QColor color{200, 200, 200}; double alpha = 1; QString tex; };
 
-static std::map<QString, ObjMat> readMtl(const QString& path) {
+static std::map<QString, ObjMat> readMtl(const QString& path, const QString& root) {
     std::map<QString, ObjMat> r;
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return r;
@@ -296,7 +309,7 @@ static std::map<QString, ObjMat> readMtl(const QString& path) {
             cur->color = QColor::fromRgbF(std::clamp(p[1].toFloat(), 0.f, 1.f), std::clamp(p[2].toFloat(), 0.f, 1.f), std::clamp(p[3].toFloat(), 0.f, 1.f));
         else if (p[0] == "d" && p.size() > 1) cur->alpha = p[1].toDouble();
         else if (p[0] == "Tr" && p.size() > 1) cur->alpha = 1 - p[1].toDouble();
-        else if (p[0] == "map_Kd" && p.size() > 1) cur->tex = QFileInfo(path).dir().filePath(p.last());
+        else if (p[0] == "map_Kd" && p.size() > 1) cur->tex = referencedFile(root, QFileInfo(path).absolutePath(), p.last());
     }
     return r;
 }
@@ -344,8 +357,12 @@ static bool importOBJ(Model& m, Entities& E, const QString& path, const ImportOp
         const QString& k = p[0];
         if (k == "v" && p.size() >= 4) vs.push_back(inP(Vec3(p[1].toDouble(), p[2].toDouble(), p[3].toDouble()), opt));
         else if (k == "mtllib" && p.size() > 1) {
-            auto mm = readMtl(QFileInfo(path).dir().filePath(p.mid(1).join(' ')));
-            mats.insert(mm.begin(), mm.end());
+            QString root = opt.confineTo.isEmpty() ? QFileInfo(path).absolutePath() : opt.confineTo;
+            QString lib = referencedFile(root, QFileInfo(path).absolutePath(), p.mid(1).join(' '));
+            if (!lib.isEmpty()) {
+                auto mm = readMtl(lib, root);
+                mats.insert(mm.begin(), mm.end());
+            }
         } else if (k == "usemtl" && p.size() > 1) {
             auto it = mats.find(p[1]);
             ObjMat om;
@@ -1054,6 +1071,7 @@ struct DaeCtx {
     Model* m;
     QDomDocument doc;
     QDir dir;
+    QString confine;   // textures must lie inside this folder
     double unit = 1000;  // metres -> mm
     bool zUp = true;
     std::map<QString, QDomElement> geometries, nodes, materials, effects, images;
@@ -1119,8 +1137,7 @@ int daeMaterial(DaeCtx& c, const QString& matId) {
                     auto ii = c.images.find(imageId);
                     if (ii != c.images.end()) {
                         QString fn = ii->second.firstChildElement("init_from").text();
-                        if (fn.startsWith("file://")) fn = fn.mid(7);
-                        texFile = c.dir.filePath(QUrl::fromPercentEncoding(fn.toUtf8()));
+                        texFile = referencedFile(c.confine, c.dir.absolutePath(), QUrl::fromPercentEncoding(fn.trimmed().toUtf8()));
                     }
                 }
             }
@@ -1290,6 +1307,7 @@ static bool importDAE(Model& m, Entities& E, const QString& path, const ImportOp
     DaeCtx c;
     c.m = &m;
     c.dir = QFileInfo(path).dir();
+    c.confine = opt.confineTo.isEmpty() ? QFileInfo(path).absolutePath() : opt.confineTo;
     c.opt = opt;
     c.root = &E;
     if (!c.doc.setContent(&f)) { if (err) *err = "Invalid COLLADA XML."; return false; }
