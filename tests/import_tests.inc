@@ -675,8 +675,94 @@ static void testReferencedFiles(const QString& base) {
     }
 }
 
+// SR-63: COLLADA accessors with an offset, a stride and a skipped param; a COLLADA library node
+// and a glTF node held by two parents (one definition, an instance for each); glTF positions
+// interleaved in a view with an offset; a negative accessor offset refused.
+static int aliveDefsNamed(const Model& m, const QString& name) {
+    int n = 0;
+    for (auto& d : m.defs) n += d.alive && (d.name == name || d.name.startsWith(name + "#"));   // Leg, Leg#1, ...
+    return n;
+}
+static BBox worldBox(const Model& m, int* ntris = nullptr) {
+    std::vector<WorldTri> tris;
+    collectWorld(m, tris, nullptr, true);
+    BBox b;
+    for (auto& t : tris) for (auto& p : t.p) b.add(p);
+    if (ntris) *ntris = (int)tris.size();
+    return b;
+}
+static void testSharedAndStrided(const QString& dir) {
+    ImportOptions io;
+    QString err;
+    // a triangle (0,0,0) (1,0,0) (1,1,0) after three numbers of padding, four numbers a point (X Y - Z)
+    QString dae = R"(<?xml version="1.0"?><COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+<asset><unit meter="1"/><up_axis>Z_UP</up_axis></asset>
+<library_geometries><geometry id="g" name="tri"><mesh><source id="p"><float_array id="pa" count="15">9 9 9  0 0 7 0  1 0 7 0  1 1 7 0</float_array>
+<technique_common><accessor source="#pa" count="3" offset="3" stride="4"><param name="X" type="float"/><param name="Y" type="float"/><param type="float"/><param name="Z" type="float"/></accessor></technique_common></source>
+<vertices id="v"><input semantic="POSITION" source="#p"/></vertices>
+<triangles count="1"><input semantic="VERTEX" source="#v" offset="0"/><p>0 1 2</p></triangles></mesh></geometry></library_geometries>
+<library_nodes><node id="leg" name="Leg"><instance_geometry url="#g"/></node></library_nodes>
+<library_visual_scenes><visual_scene id="s"><node id="table" name="Table">
+<node id="a"><translate>0 0 0</translate><instance_node url="#leg"/></node>
+<node id="b"><translate>5 0 0</translate><instance_node url="#leg"/></node>
+</node></visual_scene></library_visual_scenes>
+<scene><instance_visual_scene url="#s"/></scene></COLLADA>)";
+    { QFile f(dir + "/shared.dae"); f.open(QIODevice::WriteOnly); f.write(dae.toUtf8()); }
+    Model mc;
+    CHECK(importFile(mc, mc.root, dir + "/shared.dae", io, &err) >= 0);
+    int nt = 0;
+    BBox b = worldBox(mc, &nt);
+    CHECK(nt == 2);
+    NEAR(b.lo.x, 0, 1e-6); NEAR(b.hi.x, 6000, 1e-6);    // the two legs, 5 m apart, 1 m wide
+    NEAR(b.lo.y, 0, 1e-6); NEAR(b.hi.y, 1000, 1e-6);
+    NEAR(b.lo.z, 0, 1e-6); NEAR(b.hi.z, 0, 1e-6);       // the padding (9) and the skipped param (7) not read
+    CHECK(aliveDefsNamed(mc, "Leg") == 1);              // built once
+    for (auto& d : mc.defs) if (d.alive && d.name == "Leg") CHECK(!d.isGroup);   // used twice: a component
+    // the legs are instances of the one definition
+    {
+        const Entities& T = mc.defs[mc.root.insts.back().def].ents;
+        CHECK(T.insts.size() == 2 && mc.defs[T.insts[0].def].ents.insts.size() == 1 &&
+              mc.defs[T.insts[0].def].ents.insts[0].def == mc.defs[T.insts[1].def].ents.insts[0].def);
+    }
+
+    // glTF: positions interleaved with another VEC3 (stride 24) after 8 bytes, the shared node 3
+    // held by nodes 1 and 2
+    QByteArray buf(8, '\0');
+    float pts[3][3] = {{0, 0, 0}, {1, 0, 0}, {1, 0, -1}};   // Y-up: -Z is +Y once Z-up
+    for (auto& p : pts) { for (float v : p) putF(buf, v); for (int k = 0; k < 3; ++k) putF(buf, 9.f); }
+    auto gltf = [&](qint64 accOffset) {
+        QJsonObject d{{"asset", QJsonObject{{"version", "2.0"}}}, {"scene", 0},
+                      {"scenes", QJsonArray{QJsonObject{{"nodes", QJsonArray{0}}}}},
+                      {"nodes", QJsonArray{QJsonObject{{"name", "Pair"}, {"children", QJsonArray{1, 2}}},
+                                           QJsonObject{{"children", QJsonArray{3}}},
+                                           QJsonObject{{"translation", QJsonArray{5, 0, 0}}, {"children", QJsonArray{3}}},
+                                           QJsonObject{{"name", "Shared"}, {"children", QJsonArray{4}}},
+                                           QJsonObject{{"mesh", 0}}}},
+                      {"meshes", QJsonArray{QJsonObject{{"primitives", QJsonArray{QJsonObject{{"attributes", QJsonObject{{"POSITION", 0}}}}}}}}},
+                      {"buffers", QJsonArray{QJsonObject{{"uri", "data:application/octet-stream;base64," + QString::fromLatin1(buf.toBase64())}, {"byteLength", buf.size()}}}},
+                      {"bufferViews", QJsonArray{QJsonObject{{"buffer", 0}, {"byteOffset", 8}, {"byteLength", buf.size() - 8}, {"byteStride", 24}}}},
+                      {"accessors", QJsonArray{QJsonObject{{"bufferView", 0}, {"byteOffset", accOffset}, {"componentType", 5126}, {"count", 3}, {"type", "VEC3"}}}}};
+        QFile f(dir + "/shared.gltf"); f.open(QIODevice::WriteOnly); f.write(QJsonDocument(d).toJson());
+    };
+    gltf(0);
+    Model mg;
+    CHECK(importFile(mg, mg.root, dir + "/shared.gltf", io, &err) >= 0);
+    b = worldBox(mg, &nt);
+    CHECK(nt == 2);
+    NEAR(b.lo.x, 0, 1e-3); NEAR(b.hi.x, 6000, 1e-3);
+    NEAR(b.hi.y - b.lo.y, 1000, 1e-3);
+    NEAR(b.hi.z - b.lo.z, 0, 1e-3);
+    CHECK(aliveDefsNamed(mg, "Shared") == 1);
+    // an accessor starting before its view: refused, nothing read from outside the buffer
+    gltf(-24);
+    Model mn;
+    CHECK(importFile(mn, mn.root, dir + "/shared.gltf", io, &err) < 0);
+    std::printf("shared nodes and strided sources: ok\n");
+}
+
 static void testImports() {
     QTemporaryDir d;
+    testSharedAndStrided(d.path());
     test3DS(d.path());
     testKMZ(d.path());
     testZipSafety(d.path());

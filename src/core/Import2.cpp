@@ -1338,9 +1338,12 @@ bool importGLTF(Model& m, Entities& E, const QString& path, const ImportOptions&
         int stride = 0;
         QByteArray v = viewBytes(a["bufferView"].toInt(-1), &stride);
         if (v.isEmpty() || count <= 0) return out;
-        if (!stride) stride = size * comps;
+        // the view's stride when it has one (elements interleaved with others), else packed;
+        // the accessor's offset is from the start of the view
+        if (stride <= 0) stride = size * comps;
+        if (stride < size * comps) return out;
         qint64 off = a["byteOffset"].toInteger(0);
-        if (off + (qint64)(count - 1) * stride + size * comps > v.size()) return out;
+        if (off < 0 || off + (qint64)(count - 1) * stride + size * comps > v.size()) return out;
         const uchar* b = reinterpret_cast<const uchar*>(v.constData()) + off;
         out.reserve((size_t)count * comps);
         for (int i = 0; i < count; ++i)
@@ -1478,7 +1481,9 @@ bool importGLTF(Model& m, Entities& E, const QString& path, const ImportOptions&
         if (s.size() == 3) S = Mat4::scaling({s[0].toDouble(), s[1].toDouble(), s[2].toDouble()});
         return T * R * S;
     };
-    // nodes: a node with a mesh is a group (or a component's instance) at its place; children nest
+    // nodes: a node with a mesh is a group (or a component's instance) at its place; children nest.
+    // A node with children held by several parents is built once: each use is an instance of it.
+    std::map<int, int> nodeDef;   // -2 while being built
     std::function<void(Entities&, int, int)> place = [&](Entities& into, int ni, int depth) {
         if (ni < 0 || ni >= nodes.size() || depth > 64) return;
         QJsonObject n = nodes[ni].toObject();
@@ -1486,6 +1491,17 @@ bool importGLTF(Model& m, Entities& E, const QString& path, const ImportOptions&
         int mi = n["mesh"].toInt(-1);
         QJsonArray kids = n["children"].toArray();
         QString name = n["name"].toString();
+        auto known = nodeDef.find(ni);
+        if (known != nodeDef.end()) {
+            if (known->second < 0) return;   // empty, or a node inside itself
+            m.defs[known->second].isGroup = false;   // used more than once: a component
+            Instance in;
+            in.def = known->second;
+            in.xf = xf;
+            in.name = name;
+            into.insts.push_back(in);
+            return;
+        }
         if (kids.isEmpty()) {
             if (mi < 0 || mi >= meshes.size()) return;
             Instance in;
@@ -1495,6 +1511,7 @@ bool importGLTF(Model& m, Entities& E, const QString& path, const ImportOptions&
             into.insts.push_back(in);
             return;
         }
+        nodeDef[ni] = -2;
         int g = m.addDef(name.isEmpty() ? QString("Group") : name, true);
         Entities sub;
         if (mi >= 0 && mi < meshes.size()) {
@@ -1503,8 +1520,9 @@ bool importGLTF(Model& m, Entities& E, const QString& path, const ImportOptions&
             sub.insts.push_back(in);
         }
         for (auto c : kids) place(sub, c.toInt(), depth + 1);
-        if (sub.insts.empty()) { m.defs[g].alive = false; return; }
+        if (sub.insts.empty()) { m.defs[g].alive = false; nodeDef[ni] = -1; return; }
         m.defs[g].ents = std::move(sub);
+        nodeDef[ni] = g;
         Instance in;
         in.def = g;
         in.xf = xf;

@@ -1077,6 +1077,7 @@ struct DaeCtx {
     std::map<QString, QDomElement> geometries, nodes, materials, effects, images;
     std::map<QString, int> matIds;
     std::map<QString, int> geomDefs;
+    std::map<QString, int> nodeDefs;   // a node used by several parents: one definition, one instance per use (-2 while being built)
     ImportOptions opt;
     Entities* root = nullptr;   // where top-level nodes go (not inside m->defs)
 };
@@ -1178,20 +1179,43 @@ int daeGeometryDef(DaeCtx& c, const QString& gid, const std::map<QString, QStrin
     if (gi == c.geometries.end()) return -1;
     QDomElement mesh = gi->second.firstChildElement("mesh");
     if (mesh.isNull()) return -1;
-    std::map<QString, std::vector<double>> sources;
-    for (QDomElement s = mesh.firstChildElement("source"); !s.isNull(); s = s.nextSiblingElement("source"))
-        sources[s.attribute("id")] = floats(s.firstChildElement("float_array").text());
     QDomElement verts = mesh.firstChildElement("vertices");
     QString posSrc;
     for (QDomElement in = verts.firstChildElement("input"); !in.isNull(); in = in.nextSiblingElement("input"))
         if (in.attribute("semantic") == "POSITION") posSrc = refId(in.attribute("source"));
-    QString vertsId = verts.attribute("id");
-    const std::vector<double>& pos = sources[posSrc];
+    // the points as the source's accessor lays them out: from its offset, `stride` numbers
+    // apart, X Y Z where its named params are (unnamed params are skipped, per COLLADA)
+    std::vector<double> pos;
+    size_t posOff = 0, posStride = 3;
+    int pick[3] = {0, 1, 2};
+    int npos = 0;
+    for (QDomElement s = mesh.firstChildElement("source"); !s.isNull(); s = s.nextSiblingElement("source")) {
+        if (s.attribute("id") != posSrc) continue;
+        pos = floats(s.firstChildElement("float_array").text());
+        QDomElement acc = s.firstChildElement("technique_common").firstChildElement("accessor");
+        qint64 count = -1;
+        if (!acc.isNull()) {
+            qint64 st = acc.attribute("stride", "1").toLongLong(), off = acc.attribute("offset", "0").toLongLong();
+            posStride = st > 0 ? (size_t)st : 3;
+            posOff = off > 0 ? (size_t)off : 0;
+            if (acc.hasAttribute("count")) count = acc.attribute("count").toLongLong();
+            int named = 0, j = 0;
+            for (QDomElement pe = acc.firstChildElement("param"); !pe.isNull() && named < 3; pe = pe.nextSiblingElement("param"), ++j)
+                if (!pe.attribute("name").isEmpty()) pick[named++] = j;
+            if (named < 3 || pick[2] >= (int)posStride) { pick[0] = 0; pick[1] = 1; pick[2] = 2; }
+            if (posStride < 3) posStride = 3;
+        }
+        size_t avail = pos.size() > posOff + (size_t)pick[2] ? (pos.size() - posOff - (size_t)pick[2] - 1) / posStride + 1 : 0;
+        npos = (int)std::min<qint64>((qint64)avail, count >= 0 ? count : (qint64)avail);
+        break;
+    }
     int def = c.m->addDef(gi->second.attribute("name", gid), false);
     Entities& E = c.m->defs[def].ents;
     std::set<std::vector<int>> seen;
-    auto P = [&](int i) { return Vec3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]); };
-    int npos = (int)pos.size() / 3;
+    auto P = [&](int i) {
+        size_t b = posOff + (size_t)i * posStride;
+        return Vec3(pos[b + pick[0]], pos[b + pick[1]], pos[b + pick[2]]);
+    };
     for (QDomElement prim = mesh.firstChildElement(); !prim.isNull(); prim = prim.nextSiblingElement()) {
         QString t = prim.tagName();
         if (t != "triangles" && t != "polylist" && t != "polygons" && t != "lines") continue;
@@ -1262,14 +1286,27 @@ Mat4 daeNodeTransform(const QDomElement& node) {
 
 // parentDef: the definition the node's instance goes into, or -1 for c.root. Definitions are
 // looked up by index after every addDef, because adding one can move them all in memory.
-void daeNode(DaeCtx& c, const QDomElement& node, int parentDef, int depth) {
-    if (depth > 64) return;
-    Mat4 xf = daeNodeTransform(node);
-    // Children are collected into a definition for this node (if it has content).
+void daeNode(DaeCtx& c, const QDomElement& node, int parentDef, int depth);
+
+// The definition holding a node's contents (in the node's own space), or -1 when it has none.
+// A node reached more than once (instance_node from several parents) is built once; each use
+// is an instance of it, and it becomes a component rather than a group.
+int daeNodeDef(DaeCtx& c, const QDomElement& node, int depth) {
+    if (depth > 64) return -1;
+    QString id = node.attribute("id");
+    if (!id.isEmpty()) {
+        auto it = c.nodeDefs.find(id);
+        if (it != c.nodeDefs.end()) {
+            if (it->second == -2) return -1;   // a node inside itself
+            if (it->second >= 0) c.m->defs[it->second].isGroup = false;
+            return it->second;
+        }
+    }
     bool hasContent = false;
     for (QDomElement ch = node.firstChildElement(); !ch.isNull(); ch = ch.nextSiblingElement())
         if (ch.tagName() == "instance_geometry" || ch.tagName() == "node" || ch.tagName() == "instance_node") hasContent = true;
-    if (!hasContent) return;
+    if (!hasContent) { if (!id.isEmpty()) c.nodeDefs[id] = -1; return -1; }
+    if (!id.isEmpty()) c.nodeDefs[id] = -2;
     int def = c.m->addDef(node.attribute("name", node.attribute("id", "Node")), true);
     for (QDomElement ch = node.firstChildElement(); !ch.isNull(); ch = ch.nextSiblingElement()) {
         if (ch.tagName() == "instance_geometry") {
@@ -1293,6 +1330,14 @@ void daeNode(DaeCtx& c, const QDomElement& node, int parentDef, int depth) {
             if (ni != c.nodes.end()) daeNode(c, ni->second, def, depth + 1);
         }
     }
+    if (!id.isEmpty()) c.nodeDefs[id] = def;
+    return def;
+}
+
+void daeNode(DaeCtx& c, const QDomElement& node, int parentDef, int depth) {
+    int def = daeNodeDef(c, node, depth);
+    if (def < 0) return;
+    Mat4 xf = daeNodeTransform(node);
     Instance in;
     in.def = def;
     in.xf = xf;
