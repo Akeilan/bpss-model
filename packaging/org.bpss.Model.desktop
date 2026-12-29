@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=3D Modeler
+Name=BPSS 3D Modeler
 GenericName=3D Modeler
 Comment=Part of the Basic Productivity Software Suite
 Exec=bpss-model %f
