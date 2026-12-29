@@ -2,13 +2,44 @@
 #include "core/Geometry.h"
 #include <QDataStream>
 #include <QIODevice>
+#include <QtEndian>
+#include <zlib.h>
+#include <algorithm>
 #include <functional>
 
 namespace gable {
 
 static const quint32 kMagic = 0x4742414C;  // "GBAL"
 static const quint32 kVersion = 8;   // 8: drawing sheets; 4: texture mappings carry the "projected" flag; 5: edge style settings; 6: matched photos; 7: dynamic components
+static const quint64 kMaxModelBytes = 512ull << 20;  // 512 MiB cap for compressed .gbl files
 static quint32 gReadVersion = kVersion;
+
+static bool decompressGableZ1(const QByteArray& payload, QByteArray& out) {
+    if (payload.size() < 4) return false;
+    const quint32 declared = qFromBigEndian<quint32>(reinterpret_cast<const uchar*>(payload.constData()));
+    if (declared > kMaxModelBytes) return false;
+    const QByteArray zdata = payload.mid(4);
+    if (zdata.isEmpty()) return false;
+    out.clear();
+    out.reserve((int)std::min<quint64>(declared, 16ull << 20));
+    z_stream s{};
+    if (inflateInit(&s) != Z_OK) return false;
+    s.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(zdata.constData()));
+    s.avail_in = (uInt)zdata.size();
+    char buf[65536];
+    int r = Z_OK;
+    while (r == Z_OK) {
+        s.next_out = reinterpret_cast<Bytef*>(buf);
+        s.avail_out = sizeof(buf);
+        r = inflate(&s, Z_NO_FLUSH);
+        if (r != Z_OK && r != Z_STREAM_END) { inflateEnd(&s); return false; }
+        const int got = (int)(sizeof(buf) - s.avail_out);
+        if ((quint64)out.size() + (quint64)got > kMaxModelBytes) { inflateEnd(&s); return false; }
+        out.append(buf, got);
+    }
+    inflateEnd(&s);
+    return r == Z_STREAM_END;
+}
 
 static QDataStream& operator<<(QDataStream& s, const Vec3& v) { return s << v.x << v.y << v.z; }
 static QDataStream& operator>>(QDataStream& s, Vec3& v) { return s >> v.x >> v.y >> v.z; }
@@ -340,7 +371,14 @@ QByteArray saveModel(const Model& m, bool compress) {
 
 bool loadModel(Model& m, const QByteArray& dataIn, QString* error) {
     QByteArray data = dataIn;
-    if (data.startsWith("GABLEZ1\n")) data = qUncompress(data.mid(8));
+    if (data.startsWith("GABLEZ1\n")) {
+        QByteArray unpacked;
+        if (!decompressGableZ1(data.mid(8), unpacked)) {
+            if (error) *error = "The compressed model file is damaged or too large to open.";
+            return false;
+        }
+        data = std::move(unpacked);
+    }
     QDataStream s(data);
     s.setVersion(QDataStream::Qt_6_0);
     quint32 magic, version;

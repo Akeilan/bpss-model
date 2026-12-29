@@ -592,7 +592,7 @@ void MainWindow::buildStatus() {
 
 void MainWindow::updateTitle() {
     QString name = doc_->filePath.isEmpty() ? "Untitled" : QFileInfo(doc_->filePath).fileName();
-    setWindowTitle(QString("%1%2 - 3D Modeler").arg(doc_->modified ? "*" : "", name));
+    setWindowTitle(QString("%1%2 - BPSS 3D Modeler").arg(doc_->modified ? "*" : "", name));
     if (titleBar_) titleBar_->setTitle(windowTitle());
 }
 
@@ -2128,9 +2128,9 @@ void MainWindow::addDetail() {
 
 void MainWindow::about() {
     QMessageBox box(this);
-    box.setWindowTitle("About 3D Modeler");
+    box.setWindowTitle("About BPSS 3D Modeler");
     box.setIconPixmap(appIconPixmap(96));
-    box.setText("<b>3D Modeler " + QApplication::applicationVersion() + "</b><br>Part of the Basic Productivity Software Suite.<br>"
+    box.setText("<b>BPSS 3D Modeler " + QApplication::applicationVersion() + "</b><br>Part of the Basic Productivity Software Suite.<br>"
                 "BPSS contributors. MIT License.<br><br>"
                 "Sticky geometry, inference, push/pull, groups &amp; components, solid tools, "
                 "sections, shadows, scenes and OBJ/STL/DAE/DXF interchange.<br><br>"

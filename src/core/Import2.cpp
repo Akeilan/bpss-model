@@ -17,6 +17,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QtEndian>
 #include <cmath>
@@ -276,17 +277,25 @@ bool unzipTo(const QByteArray& z, const QString& dir, QString* err, qint64 maxTo
     if (count > 100000 || cd < 0) { if (err) *err = "The zip directory is damaged."; return false; }
     struct Entry { QString path; int method; quint64 csize, usize; qint64 data; };
     std::vector<Entry> entries;
+    QSet<QString> seenNames;
     quint64 total = 0;
     for (qint64 k = 0; k < count && cd + 46 <= n; ++k) {
         if (qFromLittleEndian<quint32>(b + cd) != 0x02014b50) break;
         int madeBy = b[cd + 5];
         int method = qFromLittleEndian<quint16>(b + cd + 10);
+        quint32 crc = qFromLittleEndian<quint32>(b + cd + 16);
         quint64 csize = qFromLittleEndian<quint32>(b + cd + 20), usize = qFromLittleEndian<quint32>(b + cd + 24);
         int nl = qFromLittleEndian<quint16>(b + cd + 28), xl = qFromLittleEndian<quint16>(b + cd + 30), cl = qFromLittleEndian<quint16>(b + cd + 32);
         quint32 attr = qFromLittleEndian<quint32>(b + cd + 38);
         qint64 lh = qFromLittleEndian<quint32>(b + cd + 42);
         if (cd + 46 + nl + xl > n) break;
-        QString name = QString::fromUtf8(reinterpret_cast<const char*>(b + cd + 46), nl);
+        const char* rawNamePtr = reinterpret_cast<const char*>(b + cd + 46);
+        QString name = QString::fromUtf8(rawNamePtr, nl);
+        if (seenNames.contains(name)) {
+            if (err) *err = QString("The archive contains a duplicate entry (%1).").arg(name);
+            return false;
+        }
+        seenNames.insert(name);
         // sizes and offset that didn't fit in 32 bits are in the ZIP64 extra field, in this order
         for (qint64 x = cd + 46 + nl; x + 4 <= cd + 46 + nl + xl;) {
             int id = qFromLittleEndian<quint16>(b + x), sz = qFromLittleEndian<quint16>(b + x + 2);
@@ -310,7 +319,23 @@ bool unzipTo(const QByteArray& z, const QString& dir, QString* err, qint64 maxTo
             return false;
         }
         if (name.endsWith('/') || lh < 0 || lh + 30 > n) continue;
+        if (qFromLittleEndian<quint32>(b + lh) != 0x04034b50) continue;
+        int lflags = qFromLittleEndian<quint16>(b + lh + 6);
+        int lmethod = qFromLittleEndian<quint16>(b + lh + 8);
         int lnl = qFromLittleEndian<quint16>(b + lh + 26), lxl = qFromLittleEndian<quint16>(b + lh + 28);
+        if (lh + 30 + lnl > n || lnl != nl || memcmp(b + lh + 30, rawNamePtr, nl) != 0 || lmethod != method) {
+            if (err) *err = QString("The archive header does not match its directory (%1).").arg(name);
+            return false;
+        }
+        if ((lflags & 0x0008) == 0) {
+            quint32 lcrc = qFromLittleEndian<quint32>(b + lh + 14);
+            quint64 lcsize = qFromLittleEndian<quint32>(b + lh + 18);
+            quint64 lusize = qFromLittleEndian<quint32>(b + lh + 22);
+            if (lcrc != crc || (lcsize != 0xFFFFFFFFu && lcsize != csize) || (lusize != 0xFFFFFFFFu && lusize != usize)) {
+                if (err) *err = QString("The archive header does not match its directory (%1).").arg(name);
+                return false;
+            }
+        }
         qint64 data = lh + 30 + lnl + lxl;
         if (csize > (quint64)n || data + (qint64)csize > n || usize > (1u << 30)) continue;
         if (method != 0 && method != 8) continue;

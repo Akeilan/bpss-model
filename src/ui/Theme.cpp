@@ -44,8 +44,8 @@ QToolButton[bsTile="true"], QToolButton[bsPlace="true"] { color: #f0f0f0; }
 QPushButton[bsButton="true"] { background: #2b2b2b; border-color: #555555; color: #f0f0f0; }
 QTreeWidget#bsRecent { background: #1f1f1f; color: #f0f0f0; }
 QTreeWidget#bsRecent::item:selected { color: #ffffff; }
-QStatusBar, QStatusBar QLabel { color: #d0d0d0; }
-QStatusBar QLineEdit { background: #1f1f1f; color: #f0f0f0; border-color: #4a4a4a; }
+QStatusBar, QStatusBar QLabel { color: #e2e2e2; }
+QStatusBar QLineEdit { background: #2d2a34; color: #ffffff; border: 1px solid #6a558a; font-weight: bold; }
 QTabBar#sceneTabs { background: #2b2b2b; }
 QTabBar#sceneTabs::tab { color: #e0e0e0; border-right-color: #404040; }
 QTabBar#sceneTabs::tab:hover { background: #3a3a3a; }
@@ -89,7 +89,7 @@ QToolTip { background: #ffffff; color: #262626; border: 1px solid #b8b8b8; paddi
 #bpssTitleBar QToolButton:disabled { color: rgba(255,255,255,0.45); }
 #bpssTitleBar QToolButton::menu-indicator { image: none; width: 0; }
 QLineEdit#bpssSearch { background: rgba(255,255,255,0.18); color: #ffffff; border: 1px solid rgba(255,255,255,0.25);
-  border-radius: 4px; min-height: 24px; padding: 0 8px; selection-background-color: @accent_dark; }
+  border-radius: 4px; min-height: 24px; padding: 0 8px 0 28px; selection-background-color: @accent_dark; }
 QLineEdit#bpssSearch:focus { background: #ffffff; color: #222222; }
 
 /* ribbon tabs */
@@ -153,10 +153,10 @@ QTreeWidget#bsRecent::item:hover { background: @tint; }
 QTreeWidget#bsRecent::item:selected { background: @checked_bg; color: #1a1a1a; }
 
 /* status bar */
-QStatusBar { background: @ribbon_bg; color: #444444; border-top: 1px solid @ribbon_line; min-height: 24px; }
-QStatusBar QLabel { color: #444444; font-size: 8.5pt; padding: 0 4px; }
+QStatusBar { background: @ribbon_bg; color: #333333; border-top: 1px solid @ribbon_line; min-height: 26px; }
+QStatusBar QLabel { color: #333333; font-size: 8.5pt; padding: 0 6px; }
 QStatusBar::item { border: none; }
-QStatusBar QLineEdit { background: #ffffff; border: 1px solid #c6c6c6; border-radius: 2px; min-height: 18px; padding: 0 4px; }
+QStatusBar QLineEdit { background: #ffffff; border: 1px solid #8a74a8; border-radius: 3px; min-height: 20px; padding: 0 6px; font-weight: bold; }
 QStatusBar QLineEdit:focus { border-color: @accent; }
 
 /* scene tabs: like the sheet tabs of Spreadsheet */

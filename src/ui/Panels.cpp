@@ -983,6 +983,7 @@ MaterialsPanel::MaterialsPanel(Document* d, QWidget* parent) : QWidget(parent), 
         b->setCheckable(true);
         b->setAutoExclusive(true);
         b->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        b->setMaximumHeight(26);
         b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         tabs->addWidget(b);
     }
@@ -1003,7 +1004,8 @@ MaterialsPanel::MaterialsPanel(Document* d, QWidget* parent) : QWidget(parent), 
     list_->setResizeMode(QListView::Adjust);
     list_->setMovement(QListView::Static);
     list_->setWordWrap(true);
-    list_->setMinimumHeight(200);
+    list_->setMinimumHeight(96);
+    list_->setMaximumHeight(196);
     QFont lf = list_->font();
     lf.setPointSizeF(lf.pointSizeF() * 0.85);
     list_->setFont(lf);

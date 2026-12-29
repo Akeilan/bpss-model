@@ -103,6 +103,9 @@ private:
     QElapsedTimer animClock_;
     int animMs_ = 600;
     std::vector<CameraState> viewHistory_;
+    int hoveredCubeView_ = -1;  // 0 top 1 bottom 2 front 3 back 4 left 5 right 6 iso
+    int hitViewCube(double x, double y) const;
+    void paintViewCube(QPainter& p);
     void paintOverlay2D();
     void updateHover();
 };

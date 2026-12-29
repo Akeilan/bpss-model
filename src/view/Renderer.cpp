@@ -3,6 +3,7 @@
 #include "core/Geometry.h"
 #include "core/Tessellate.h"
 #include "ui/Document.h"
+#include "ui/Theme.h"
 #include <QOpenGLContext>
 #include <functional>
 #include <unordered_set>
@@ -920,13 +921,17 @@ void Renderer::collect(int def, const Mat4& xf, int inheritMat, int depth, int p
 
 void Renderer::drawBackground() {
     const Style& st = D->model.style;
+    const bool useDarkBg = theme::isDark() && !P->forExport && !P->transparentBackground;
+    const QColor bg = (useDarkBg && st.background == QColor(255, 255, 255)) ? QColor(34, 36, 44) : st.background;
+    const QColor sky = (useDarkBg && st.sky == QColor(198, 222, 240)) ? QColor(44, 52, 68) : st.sky;
+    const QColor ground = (useDarkBg && st.ground == QColor(212, 206, 190)) ? QColor(38, 40, 48) : st.ground;
     bgProg_.bind();
     float m[16];
     toGL(vp_.inverted(), m);
     glUniformMatrix4fv(bgProg_.uniformLocation("uInvVP"), 1, GL_FALSE, m);
-    bgProg_.setUniformValue("uBg", qc(st.background));
-    bgProg_.setUniformValue("uSky", qc(st.sky));
-    bgProg_.setUniformValue("uGround", qc(st.ground));
+    bgProg_.setUniformValue("uBg", qc(bg));
+    bgProg_.setUniformValue("uSky", qc(sky));
+    bgProg_.setUniformValue("uGround", qc(ground));
     bgProg_.setUniformValue("uShowSky", st.showSky && P->cam->s->perspective && st.faceStyle != FaceStyle::Wireframe ? true : st.showSky);
     bgProg_.setUniformValue("uShowGround", st.showGround);
     bgProg_.setUniformValue("uGroundAlpha", (float)st.groundTransparency);

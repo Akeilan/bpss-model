@@ -164,27 +164,85 @@ QWidget* Backstage::templateTile(int i, const ModelTemplate& t) {
     {
         QPainter p(&pm);
         p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(QColor(0xc8, 0xc8, 0xc8));
-        p.setBrush(Qt::white);
-        p.drawRect(QRectF(0.5, 0.5, 175, 123));
-        // ground grid and axes, like an empty model
-        p.setPen(QPen(QColor(0xe6, 0xe6, 0xe6), 1));
-        for (int k = 0; k < 7; ++k) {
-            p.drawLine(QPointF(20 + k * 20, 104), QPointF(60 + k * 20, 74));
+        const bool dark = theme::isDark();
+        p.setPen(dark ? QColor(0x52, 0x4b, 0x5c) : QColor(0xc8, 0xc8, 0xc8));
+        p.setBrush(dark ? QColor(0x28, 0x2a, 0x30) : QColor(0xfb, 0xfb, 0xfd));
+        p.drawRoundedRect(QRectF(0.5, 0.5, 175, 123), 4, 4);
+        // Unit-specific drafting grid density & scale accent
+        static const int gridSteps[] = {10, 16, 26, 14, 18, 22, 18};
+        static const char* badges[] = {"mm", "cm", "m", "in", "3D", "2D", "STL"};
+        static const QColor badgeCols[] = {
+            QColor(0x6b, 0x3f, 0xa0), QColor(0x2a, 0x7f, 0x8e),
+            QColor(0x2e, 0x8b, 0x57), QColor(0xb8, 0x6b, 0x22),
+            QColor(0x6b, 0x3f, 0xa0), QColor(0x3a, 0x6a, 0xa8), QColor(0x9a, 0x4c, 0x6a)
+        };
+        const int idx = std::clamp(i, 0, 6);
+        const int step = gridSteps[idx];
+        p.setPen(QPen(dark ? QColor(0x38, 0x3b, 0x44) : QColor(0xe6, 0xe8, 0xee), 1));
+        for (int x = 16; x < 168; x += step)
+            p.drawLine(QPointF(x, 102), QPointF(x + 28, 72));
+        for (int k = 0; k <= 3; ++k)
+            p.drawLine(QPointF(16 + k * 9, 102 - k * 10), QPointF(166, 102 - k * 10));
+        // Subtle isometric starter block for visual distinction
+        const QColor ac = badgeCols[idx];
+        p.setPen(QPen(ac.lighter(dark ? 135 : 95), 1.2));
+        if (idx == 0) {
+            // small precision part block
+            QPolygonF top, left, right;
+            top << QPointF(78, 62) << QPointF(100, 54) << QPointF(118, 62) << QPointF(96, 70);
+            left << QPointF(78, 62) << QPointF(96, 70) << QPointF(96, 86) << QPointF(78, 78);
+            right << QPointF(96, 70) << QPointF(118, 62) << QPointF(118, 78) << QPointF(96, 86);
+            p.setBrush(ac.lighter(150)); p.drawPolygon(top);
+            p.setBrush(ac); p.drawPolygon(left);
+            p.setBrush(ac.darker(120)); p.drawPolygon(right);
+        } else if (idx == 1) {
+            // stepped drafting block
+            QPolygonF top, front;
+            top << QPointF(68, 56) << QPointF(114, 46) << QPointF(132, 56) << QPointF(86, 66);
+            front << QPointF(68, 56) << QPointF(86, 66) << QPointF(86, 88) << QPointF(68, 78);
+            p.setBrush(ac.lighter(145)); p.drawPolygon(top);
+            p.setBrush(ac); p.drawPolygon(front);
+        } else if (idx == 2) {
+            // architectural massing outline
+            QPolygonF wall, roof;
+            wall << QPointF(68, 86) << QPointF(68, 56) << QPointF(98, 44) << QPointF(126, 54) << QPointF(126, 84) << QPointF(98, 94);
+            p.setBrush(QColor(ac.red(), ac.green(), ac.blue(), 65)); p.drawPolygon(wall);
+            roof << QPointF(68, 56) << QPointF(98, 36) << QPointF(126, 54) << QPointF(98, 66);
+            p.setBrush(ac); p.drawPolygon(roof);
+        } else if (idx == 3) {
+            // ruler-style imperial guide
+            p.setBrush(QColor(ac.red(), ac.green(), ac.blue(), 55));
+            p.drawRect(QRectF(62, 62, 82, 16));
+            for (int t = 0; t <= 8; ++t) {
+                double tx = 66 + t * 9.25;
+                p.drawLine(QPointF(tx, 62), QPointF(tx, t % 2 == 0 ? 72 : 68));
+            }
         }
-        p.setPen(QPen(QColor(0xd9, 0x34, 0x2b), 1.2));
-        p.drawLine(QPointF(60, 96), QPointF(160, 70));
-        p.setPen(QPen(QColor(0x2e, 0x9a, 0x45), 1.2));
-        p.drawLine(QPointF(60, 96), QPointF(16, 66));
-        p.setPen(QPen(QColor(0x2f, 0x5f, 0xd0), 1.2));
-        p.drawLine(QPointF(60, 96), QPointF(60, 14));
-        static const char* glyphs[] = {"", "", "", "", "view_iso", "tape", "solid_outer"};
-        if (i >= 0 && i < 7 && *glyphs[i]) p.drawPixmap(QPointF(130, 12), theme::pixmap(glyphs[i], 32, devicePixelRatioF()));
-        p.setPen(QColor(0x4b, 0x2a, 0x78));
+        // Axes
+        p.setPen(QPen(QColor(0xe0, 0x4b, 0x42), 1.3));
+        p.drawLine(QPointF(54, 92), QPointF(158, 68));
+        p.setPen(QPen(QColor(0x3a, 0xb0, 0x56), 1.3));
+        p.drawLine(QPointF(54, 92), QPointF(16, 66));
+        p.setPen(QPen(QColor(0x4b, 0x7c, 0xf0), 1.3));
+        p.drawLine(QPointF(54, 92), QPointF(54, 16));
+        // Unit badge pill top-right
+        QRectF pill(132, 10, 34, 18);
+        p.setPen(Qt::NoPen);
+        p.setBrush(ac);
+        p.drawRoundedRect(pill, 4, 4);
+        p.setPen(Qt::white);
+        QFont bf = p.font();
+        bf.setPointSizeF(8);
+        bf.setBold(true);
+        p.setFont(bf);
+        p.drawText(pill, Qt::AlignCenter, badges[idx]);
+        // Bottom note
+        p.setPen(dark ? QColor(0xc8, 0xc4, 0xd4) : QColor(0x4b, 0x2a, 0x78));
         QFont f = p.font();
-        f.setPointSizeF(8);
+        f.setPointSizeF(7.8);
+        f.setBold(false);
         p.setFont(f);
-        p.drawText(QRectF(8, 104, 160, 18), Qt::AlignLeft | Qt::AlignVCenter, t.note);
+        p.drawText(QRectF(10, 104, 156, 17), Qt::AlignLeft | Qt::AlignVCenter, t.note);
     }
     b->setIcon(QIcon(pm));
     b->setIconSize(QSize(176, 124));

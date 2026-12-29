@@ -2147,7 +2147,7 @@ private:
         check(theme::isDark(), "switched to dark");
         check(lum(sample(body, 0.995, 0.5)) < 70, QString("dark: the ribbon is dark (%1)").arg(lum(sample(body, 0.995, 0.5))));
         check(lum(sample(sb, 0.6, 0.5)) < 70, "dark: the status bar is dark");
-        check(sample(v, 0.02, 0.98) == viewLight, "the model keeps its own colours");
+        check(lum(sample(v, 0.02, 0.98)) < 80, "dark: default viewport backdrop uses dark slate");
         QImage iconDark = btn ? btn->icon().pixmap(32).toImage() : QImage();
         check(btn && !iconLight.isNull() && iconDark != iconLight, "ribbon icons are drawn again for dark");
         check(qApp->palette().color(QPalette::Base).lightness() < 60, "text boxes and lists are dark");

@@ -376,9 +376,137 @@ void Viewport::paintOverlay2D() {
     }
     // Camera mode badge
     if (!cam.s->perspective) {
-        p.setPen(QColor(110, 110, 110));
+        p.setPen(QColor(145, 145, 155));
         p.drawText(QRect(0, height() - 22, width() - 10, 20), Qt::AlignRight | Qt::AlignVCenter, "Parallel Projection");
     }
+    paintViewCube(p);
+}
+
+namespace {
+struct CubeFaceSpec {
+    int view;  // 0 top 1 bottom 2 front 3 back 4 left 5 right
+    const char* label;
+    Vec3 n;
+    Vec3 u;
+    Vec3 v;
+    QColor tint;
+};
+
+static const CubeFaceSpec kCubeFaces[6] = {
+    {0, "TOP",    Vec3( 0,  0,  1), Vec3( 1,  0,  0), Vec3( 0,  1,  0), QColor( 78, 122, 206)},
+    {1, "BOT",    Vec3( 0,  0, -1), Vec3( 1,  0,  0), Vec3( 0, -1,  0), QColor( 66,  92, 148)},
+    {2, "FRONT",  Vec3( 0, -1,  0), Vec3( 1,  0,  0), Vec3( 0,  0,  1), QColor( 74, 158,  98)},
+    {3, "BACK",   Vec3( 0,  1,  0), Vec3(-1,  0,  0), Vec3( 0,  0,  1), QColor( 62, 128,  82)},
+    {4, "LEFT",   Vec3(-1,  0,  0), Vec3( 0, -1,  0), Vec3( 0,  0,  1), QColor(200,  86,  78)},
+    {5, "RIGHT",  Vec3( 1,  0,  0), Vec3( 0,  1,  0), Vec3( 0,  0,  1), QColor(168,  72,  66)},
+};
+
+static QRectF cubeIsoRect(int w) {
+    return QRectF(w - 76, 86, 56, 18);
+}
+
+static void cubeBasis(const Camera& cam, Vec3& rx, Vec3& ry, Vec3& rz) {
+    rz = (cam.s->eye - cam.s->target).normalized();
+    if (rz.length() < 1e-6) rz = Vec3(0, -1, 0);
+    rx = cam.right().normalized();
+    ry = rz.cross(rx).normalized();
+}
+
+static QPolygonF projectCubeFace(const CubeFaceSpec& f, const QPointF& ctr, double s,
+                                 const Vec3& rx, const Vec3& ry, const Vec3& rz, double& depthOut) {
+    depthOut = f.n.dot(rz);
+    QPolygonF poly;
+    static const double corners[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+    for (auto& c : corners) {
+        Vec3 pt = f.n + f.u * c[0] + f.v * c[1];
+        poly << QPointF(ctr.x() + pt.dot(rx) * s, ctr.y() - pt.dot(ry) * s);
+    }
+    return poly;
+}
+}  // namespace
+
+int Viewport::hitViewCube(double x, double y) const {
+    if (width() < 160 || height() < 140) return -1;
+    if (cubeIsoRect(width()).contains(QPointF(x, y))) return 6;
+    const QPointF ctr(width() - 48.0, 48.0);
+    if (std::hypot(x - ctr.x(), y - ctr.y()) > 42.0) return -1;
+    Vec3 rx, ry, rz;
+    cubeBasis(cam, rx, ry, rz);
+    int best = -1;
+    double bestD = 0.05;
+    for (const auto& f : kCubeFaces) {
+        double d = 0.0;
+        QPolygonF poly = projectCubeFace(f, ctr, 21.0, rx, ry, rz, d);
+        if (d > bestD && poly.containsPoint(QPointF(x, y), Qt::OddEvenFill)) {
+            bestD = d;
+            best = f.view;
+        }
+    }
+    return best;
+}
+
+void Viewport::paintViewCube(QPainter& p) {
+    if (width() < 160 || height() < 140) return;
+    const QPointF ctr(width() - 48.0, 48.0);
+    const double s = 21.0;
+    Vec3 rx, ry, rz;
+    cubeBasis(cam, rx, ry, rz);
+
+    // Subtle backing disc
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(QPen(QColor(130, 120, 150, 90), 1.0));
+    p.setBrush(QColor(28, 30, 38, 120));
+    p.drawEllipse(ctr, 37.0, 37.0);
+
+    // Sort visible faces back-to-front
+    struct DrawItem { const CubeFaceSpec* spec; QPolygonF poly; double d; };
+    std::vector<DrawItem> items;
+    for (const auto& f : kCubeFaces) {
+        double d = 0.0;
+        QPolygonF poly = projectCubeFace(f, ctr, s, rx, ry, rz, d);
+        if (d > 0.01) items.push_back({&f, std::move(poly), d});
+    }
+    std::sort(items.begin(), items.end(), [](const DrawItem& a, const DrawItem& b) { return a.d < b.d; });
+
+    QFont cf = font();
+    cf.setPointSizeF(6.5);
+    cf.setBold(true);
+    p.setFont(cf);
+    for (const auto& it : items) {
+        const bool hot = (hoveredCubeView_ == it.spec->view);
+        QColor fill = it.spec->tint;
+        const double shade = 0.58 + 0.42 * std::clamp(it.d, 0.0, 1.0);
+        fill = QColor(
+            std::min(255, int(fill.red() * shade + (hot ? 48 : 0))),
+            std::min(255, int(fill.green() * shade + (hot ? 48 : 0))),
+            std::min(255, int(fill.blue() * shade + (hot ? 48 : 0))),
+            hot ? 245 : 220);
+        p.setPen(QPen(hot ? QColor(255, 224, 130) : QColor(24, 24, 30, 200), hot ? 1.5 : 1.0));
+        p.setBrush(fill);
+        p.drawPolygon(it.poly);
+        if (it.d > 0.45) {
+            QPointF tc(0, 0);
+            for (const auto& pt : it.poly) tc += pt;
+            tc /= 4.0;
+            p.setPen(Qt::white);
+            p.drawText(QRectF(tc.x() - 22, tc.y() - 7, 44, 14), Qt::AlignCenter, it.spec->label);
+        }
+    }
+
+    // ISO button pill below the cube
+    const QRectF ir = cubeIsoRect(width());
+    const bool isoHot = (hoveredCubeView_ == 6);
+    p.setPen(QPen(isoHot ? QColor(255, 224, 130) : QColor(130, 120, 150, 140), isoHot ? 1.4 : 1.0));
+    p.setBrush(isoHot ? QColor(107, 63, 160, 240) : QColor(34, 36, 46, 200));
+    p.drawRoundedRect(ir, 4, 4);
+    p.setPen(Qt::white);
+    QFont bf = font();
+    bf.setPointSizeF(7.0);
+    bf.setBold(true);
+    p.setFont(bf);
+    p.drawText(ir, Qt::AlignCenter, "ISO");
+    p.restore();
 }
 
 // ------------------------------------------------------------------ input
@@ -458,6 +586,13 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
     animTimer_.stop();
     lastX_ = e->position().x();
     lastY_ = e->position().y();
+    if (e->button() == Qt::LeftButton && nav_ == Nav::None) {
+        const int cv = hitViewCube(lastX_, lastY_);
+        if (cv >= 0) {
+            standardView(cv);
+            return;
+        }
+    }
     if (e->button() == Qt::MiddleButton) {
         if (middleClickTimer_.isValid() && middleClickTimer_.elapsed() < 350 &&
             std::hypot(lastX_ - middlePressX_, lastY_ - middlePressY_) < 5) {
@@ -532,6 +667,14 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     }
     mouseX = x;
     mouseY = y;
+    const int cv = hitViewCube(x, y);
+    if (cv != hoveredCubeView_) {
+        hoveredCubeView_ = cv;
+        if (cv >= 0) setCursor(Qt::PointingHandCursor);
+        else if (tool_) setCursor(tool_->cursor());
+        update();
+    }
+    if (cv >= 0) return;
     if (tool_) {
         tool_->mouseMove(toEv(e));
         update();
